@@ -492,6 +492,7 @@ body.camphone>*:not(#cph):not(.toast){display:none!important}
       <span class="muted" id="capText"></span>
       <span style="flex:1"></span>
       <button class="iconbtn origbtn" id="origBtn" onclick="origSave()" style="display:none"></button>
+      <button class="iconbtn origbtn" id="casePhBtn" onclick="casePhSave()" style="display:none"></button>
       <button class="iconbtn" onclick="prOpen()">💴 単価・設計書</button>
       <button class="iconbtn" id="lightBtn" onclick="capBox(true)">容量</button>
       <button class="iconbtn" onclick="backupAll()">バックアップ</button>
@@ -3650,7 +3651,7 @@ async function phCleanup(){
   for(const k of await idbKeys(IDBKeyRange.bound("case_","case_￿"))) phRefs(await idbGet(k),used);
   let n=0; for(const h of [...known]){ if(used.has(h)) continue; const a=phAdded.get(h); if(a&&a>t0-120000) continue; await idbDel(PH_KEY+h); known.delete(h); n++; }
   return n; }
-function markDirty(){ document.getElementById("saveState").textContent="保存中…";
+function markDirty(){ document.getElementById("saveState").textContent="保存中…"; if(typeof casePhRefresh==="function") casePhRefresh();
   clearTimeout(saveTimer); saveTimer=setTimeout(save,500); }
 let caseId=null, casesIndex=[];
 function newId(){ return "c"+Date.now()+Math.floor(Math.random()*1000); }
@@ -5255,6 +5256,7 @@ function setMode(m){ state.mode=m; markDirty(); syncMode();
   renderTrees();
 }
 function renderTrees(){
+  casePhRefresh();
   document.getElementById("caseName").value=state.caseName;
   { const bt=document.getElementById("bookTitle"); if(bt) bt.value=(state.bookTitle||""); }
   { const pl=document.getElementById("casePlace"); if(pl) pl.value=(state.place||""); }
@@ -5682,9 +5684,13 @@ const ORIG={
   del(ids){ return this.run("readwrite",s=>{ ids.forEach(id=>s.delete(id)); }).catch(()=>{}); },
   clear(){ return this.run("readwrite",s=>s.clear()).catch(()=>{}); },
   /* 共有の画面を出す（ボタンを押した流れの中で呼ぶ）。保存できたら消す。戻り値：残りの枚数 */
+  ready:null,
+  /* 次に保存する分を先に読んでおく（押してから読むと、iPhone・iPad では共有の画面が出ないことがある） */
+  async prep(){ const items=(await this.all()).sort((a,b)=>a.at-b.at).slice(0,this.BATCH);
+    this.ready=items.length?{items,files:items.map(it=>new File([it.blob],it.name,{type:it.blob.type||"image/jpeg"}))}:null; return this.ready; },
   async save(){
-    const items=(await this.all()).sort((a,b)=>a.at-b.at).slice(0,this.BATCH); if(!items.length) return 0;
-    const files=items.map(it=>new File([it.blob],it.name,{type:it.blob.type||"image/jpeg"}));
+    const rd=this.ready||await this.prep(); this.ready=null; if(!rd) return 0;
+    const items=rd.items, files=rd.files;
     if(!navigator.canShare||!navigator.canShare({files})){
       alert("この端末では、写真アプリにまとめて保存できません（共有の機能がありません）。iPadOS・iOS を新しくするとできます。"); return await this.count(); }
     try{ await navigator.share({files}); }
@@ -5693,10 +5699,34 @@ const ORIG={
     return await this.count(); },
 };
 const origLabel=n=>"📥 元の写真を写真アプリへ（"+n+"枚）";
-async function origRefresh(){ const b=document.getElementById("origBtn"); if(!b) return; const n=await ORIG.count();
+async function origRefresh(){ const b=document.getElementById("origBtn"); if(!b) return; const n=await ORIG.count(); if(n) ORIG.prep(); else ORIG.ready=null;
   b.style.display=n?"":"none"; b.textContent=origLabel(n); b.title="カメラで撮った元の写真が、この端末に"+n+"枚たまっています。押すと写真アプリにまとめて保存できます（1回で"+ORIG.BATCH+"枚まで）"; }
 async function origSave(){ const left=await ORIG.save(); await origRefresh();
   if(left) toast("まだ"+left+"枚あります。もう一度押すと続きを保存できます",4000); else toast("元の写真をアプリから片づけました"); }
+
+/* この案件の写真（アプリの中の写真。書き込み・切り取りをしたあとの絵）を、まとめて写真アプリへ保存する
+   共有の画面で「○枚の画像を保存」を押す。1回で20枚まで、続きはもう一度押す。アプリの写真は消さない */
+const CPH={ BATCH:20, pos:new Map() };
+function casePhList(){ const out=[], base=String(state.caseName||"現場調査").replace(/[\/:*?"<>|\s]+/g,"_");
+  (state.trees||[]).forEach((t,i)=>{ (t.photos||[]).forEach((d,k)=>{ if(typeof d==="string"&&d.startsWith("data:image/")) out.push({d,name:base+"_No"+noOfIdx(i)+"_"+(k+1)}); }); });
+  return out; }
+function dataFile(d,name){ const m=/^data:([^;,]+)(;base64)?,/.exec(d), body=d.slice(d.indexOf(",")+1), type=(m&&m[1])||"image/jpeg";
+  const bin=m&&m[2]?atob(body):decodeURIComponent(body), u=new Uint8Array(bin.length); for(let j=0;j<bin.length;j++) u[j]=bin.charCodeAt(j);
+  return new File([u],name+(type==="image/png"?".png":".jpg"),{type}); }
+function casePhRefresh(){ const b=document.getElementById("casePhBtn"); if(!b) return; const n=casePhList().length;
+  let pos=CPH.pos.get(caseId)||0; if(pos>=n){ pos=0; CPH.pos.delete(caseId); }
+  b.style.display=n?"":"none";
+  b.textContent=pos?"🖼 続きを写真アプリへ（"+(pos+1)+"〜"+Math.min(n,pos+CPH.BATCH)+"枚目／全"+n+"枚）":"🖼 この案件の写真を写真アプリへ（"+n+"枚）";
+  b.title="この案件の写真（書き込みをしたあとの写真）を、iPhone・iPad の写真アプリにまとめて保存します。1回で"+CPH.BATCH+"枚まで。アプリの写真は消えません"; }
+function casePhSave(){ const L=casePhList(), n=L.length; if(!n) return; let pos=CPH.pos.get(caseId)||0; if(pos>=n) pos=0;
+  let files; try{ files=L.slice(pos,pos+CPH.BATCH).map(x=>dataFile(x.d,x.name)); }catch(e){ alert("写真を用意できませんでした："+(e&&e.message||e)); return; }
+  if(!navigator.canShare||!navigator.canShare({files})){ alert("この端末では、写真アプリにまとめて保存できません（共有の機能がありません）。iPadOS・iOS を新しくするとできます。"); return; }
+  const id=caseId;
+  navigator.share({files}).then(()=>{ const np=pos+files.length;
+      if(np>=n){ CPH.pos.delete(id); toast("この案件の写真 全"+n+"枚を送りました。写真アプリで確かめてください",4000); }
+      else { CPH.pos.set(id,np); toast("あと"+(n-np)+"枚あります。もう一度押すと続きを保存できます",4000); }
+      casePhRefresh(); })
+    .catch(e=>{ if(e&&e.name==="AbortError") return; alert("写真アプリに保存できませんでした："+(e&&e.message||e)); }); }
 setTimeout(()=>{ if(!(typeof CAM_MODE!=="undefined"&&CAM_MODE)) origRefresh(); },1500);
 
 const CAMQ={
