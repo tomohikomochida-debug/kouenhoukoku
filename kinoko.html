@@ -384,6 +384,18 @@ textarea{min-height:76px;resize:vertical}
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyQMI9U_5Pj4Q0HIcN1MBu1ZILj9TEdOgYKMK2JRjhmwVe3FJp0PxVLS0FmcdNagjz5/exec';
 const MAIN_GAS_URL = 'https://script.google.com/macros/s/AKfycbzCkxdDCT3hnSEbtpcbQcvOcsehvX5pLUzZ8xFBIxQ40qvRmwmnixJ3q_vEr7X0v-vm7A/exec';
 const MASTERS_URL = 'https://script.google.com/macros/s/AKfycbz2iP9eN-79vKTgOvfY6_Vd9rJZ9IMuz4ILkrxE79Muqq0pvTZAAhBG3cMXpZV6ZU1-/exec';
+// 版の印。直して上げるたびに変える（古い画面が端末に残っていたら、開いたときに新しい版へ切り替える）
+const APP_VER = '2026-12-11-6';
+(async function checkNewVersion() {
+  try {
+    const res = await fetch(location.pathname + '?vc=' + Date.now(), { cache: 'no-store' });
+    const m = (await res.text()).match(/const APP_VER = '([^']+)'/);
+    if (!m || m[1] === APP_VER) return;
+    if (sessionStorage.getItem('kinoko_reloaded') === m[1]) return;   // 同じ版で何度も読み直さない
+    sessionStorage.setItem('kinoko_reloaded', m[1]);
+    location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]));   // 書きかけは自動保存されているので、そのまま切り替える
+  } catch (e) { /* 電波がないときは今の画面のまま */ }
+})();
 
 // ==================== 基本の共通部品 ====================
 const $ = (id) => document.getElementById(id);
