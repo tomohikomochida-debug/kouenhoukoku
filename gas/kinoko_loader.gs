@@ -34,6 +34,11 @@ function fetchCode_() {
 
 function saveBackup_(code) {
   try {
+    // 中身が変わったときだけ書き直す（5分ごとにドライブへ書かないように）
+    var props = PropertiesService.getScriptProperties();
+    var h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, code, Utilities.Charset.UTF_8));
+    if (props.getProperty('BACKUP_HASH') === h) return;
+    props.setProperty('BACKUP_HASH', h);
     var it = DriveApp.getFilesByName(BACKUP_NAME);
     if (it.hasNext()) {
       it.next().setContent(code);

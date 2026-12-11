@@ -3,7 +3,10 @@
 
 var KINOKO_TZ = 'Asia/Tokyo';
 var KINOKO_DEFAULT_LIMIT = 50;
-var KINOKO_DEFAULT_MODEL = 'gemini-2.5-flash';
+var KINOKO_DEFAULT_MODEL = 'gemini-3.8-flash';   // 現場アプリGASと同じ。「設定」シートの「AIモデル名」で変えられる
+var KINOKO_BACKUP_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];   // 上のモデルが使えないときに順に試す
+// ログインの確認先（現場アプリGAS）。変わったときはスクリプトプロパティ MAIN_GAS_URL に新しいURLを入れる
+var KINOKO_MAIN_GAS_URL = 'https://script.google.com/macros/s/AKfycbzCkxdDCT3hnSEbtpcbQcvOcsehvX5pLUzZ8xFBIxQ40qvRmwmnixJ3q_vEr7X0v-vm7A/exec';
 
 function doGet(e) {
   try {
@@ -90,22 +93,26 @@ function setup() {
     log.autoResizeColumns(1, 7);
   }
 
-  var rootFolder = findOrCreateFolder_(DriveApp.getRootFolder(), '社内アプリ');
+  // 「社内アプリ」フォルダは、すでにあるもの（持田園社員共有用フォルダの中など）を探して使う。無いときだけマイドライブに作る
+  var found = DriveApp.getFoldersByName('社内アプリ');
+  var rootFolder = found.hasNext() ? found.next() : DriveApp.createFolder('社内アプリ');
   var appFolder = findOrCreateFolder_(rootFolder, '樹木キノコ判別');
-  var fyName = getFiscalYearLabel_(new Date());
-  var fyFolder = findOrCreateFolder_(appFolder, fyName);
-  props.setProperty('FOLDER_ID', fyFolder.getId());
 
   try {
     var file = DriveApp.getFileById(ss.getId());
     file.moveTo(appFolder);
   } catch (e) {}
 
-  Logger.log('初期設定が完了しました。シートID: ' + ss.getId() + ' / 年度フォルダ: ' + fyName);
+  Logger.log('初期設定が完了しました。スプレッドシート：' + ss.getUrl() + ' ／ 置き場所：社内アプリ ＞ 樹木キノコ判別');
+  Logger.log('次は ⚙プロジェクトの設定 ＞ スクリプト プロパティに GEMINI_API_KEY を登録して、ウェブアプリとしてデプロイしてください。');
 }
 
 // 写真と特徴からGeminiでキノコを判別する
 function handleIdentify_(body) {
+  // URL が公開の場所に載るので、社員（タイムカードでログインした人）だけが使えるようにする
+  var me = verifyLogin_(body.token);
+  if (!me.ok) return me;
+  body.by = me.disp || body.by || '';
   return withLock_(function () {
     var props = PropertiesService.getScriptProperties();
     var apiKey = props.getProperty('GEMINI_API_KEY');
@@ -150,8 +157,6 @@ function handleIdentify_(body) {
       }
     }
 
-    var model = st.model || KINOKO_DEFAULT_MODEL;
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
     var payload = {
       contents: [{ role: 'user', parts: parts }],
       generationConfig: {
@@ -160,18 +165,29 @@ function handleIdentify_(body) {
       }
     };
 
-    var res = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    });
-
-    var code = res.getResponseCode();
-    var text = res.getContentText();
+    // 設定のモデル → 予備のモデルの順に試す（モデルの終了・混雑で止まらないように）
+    var models = [st.model || KINOKO_DEFAULT_MODEL].concat(KINOKO_BACKUP_MODELS).filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+    var code = 0, text = '', usedModel = '', tried = [];
+    for (var mi = 0; mi < models.length; mi++) {
+      usedModel = models[mi];
+      var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(usedModel) + ':generateContent', {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },   // 鍵はURLに載せない
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+      code = res.getResponseCode();
+      text = res.getContentText();
+      if (code === 200) break;
+      tried.push(usedModel + ':' + code);
+      if (code === 401 || code === 403) break;   // 鍵の間違いは、ほかのモデルでも同じ
+    }
     if (code !== 200) {
-      var errMsg = 'AIとの通信に失敗しました（状態コード ' + code + '）。少し時間をおくか、特徴絞り込みをお使いください。';
-      appendLog_(body.by || '未設定', body.site || '', '', '失敗', Math.max(0, st.limit - st.used), 'HTTP ' + code);
+      var errMsg = (code === 401 || code === 403)
+        ? 'AIの鍵（GEMINI_API_KEY）が正しくないようです。GASのスクリプトプロパティを確認してください。'
+        : 'AIとの通信に失敗しました（状態コード ' + code + '）。少し時間をおくか、特徴絞り込みをお使いください。';
+      appendLog_(body.by || '未設定', body.site || '', '', '失敗', Math.max(0, st.limit - st.used), tried.join(' / '));
       return { ok: false, error: errMsg };
     }
 
@@ -197,7 +213,7 @@ function handleIdentify_(body) {
     var topName = candidates.length > 0 ? (candidates[0].name || '') : '';
     var newUsed = st.used + 1;
     var remaining = Math.max(0, st.limit - newUsed);
-    appendLog_(body.by || '未設定', body.site || '', topName, '成功', remaining, '');
+    appendLog_(body.by || '未設定', body.site || '', topName, '成功', remaining, usedModel === models[0] ? '' : '予備のモデルを使用：' + usedModel);
 
     return {
       ok: true,
@@ -280,7 +296,8 @@ function getUsageStatus_() {
   var log = ss.getSheetByName('AIの利用記録');
   if (log && log.getLastRow() >= 2) {
     var today = Utilities.formatDate(new Date(), KINOKO_TZ, 'yyyy-MM-dd');
-    var logRows = log.getRange(2, 1, log.getLastRow() - 1, 5).getValues();
+    var n = Math.min(log.getLastRow() - 1, Math.max(300, limit * 4));   // 今日の分が入る範囲だけ読む
+    var logRows = log.getRange(log.getLastRow() - n + 1, 1, n, 5).getValues();
     for (var j = 0; j < logRows.length; j++) {
       var dtVal = logRows[j][0];
       var dtStr = (dtVal instanceof Date)
@@ -321,11 +338,33 @@ function findOrCreateFolder_(parent, name) {
   return parent.createFolder(name);
 }
 
-function getFiscalYearLabel_(d) {
-  var y = Number(Utilities.formatDate(d, KINOKO_TZ, 'yyyy'));
-  var m = Number(Utilities.formatDate(d, KINOKO_TZ, 'MM'));
-  var fy = (m >= 4) ? y : (y - 1);
-  return fy + '年度';
+// タイムカードのログイン（合言葉）を現場アプリGASに問い合わせて確かめる。確かめた結果は6時間覚えておく
+function verifyLogin_(token) {
+  token = String(token || '');
+  if (!token) return { ok: false, code: 'auth', error: 'AIで判別するには、タイムカードでログインしてください。' };
+  var key = 'me_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8));
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get(key);
+  if (hit) return { ok: true, disp: hit };
+  var url = PropertiesService.getScriptProperties().getProperty('MAIN_GAS_URL') || KINOKO_MAIN_GAS_URL;
+  try {
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'text/plain;charset=utf-8',
+      payload: JSON.stringify({ app: 'timecard', action: 'me', token: token }),
+      muteHttpExceptions: true
+    });
+    var d = JSON.parse(res.getContentText());
+    if (d && d.ok && d.me) {
+      var disp = String(d.me.disp || d.me.name || '社員');
+      cache.put(key, disp, 6 * 60 * 60);
+      return { ok: true, disp: disp };
+    }
+    if (d && d.code === 'auth') return { ok: false, code: 'auth', error: 'ログインの期限が切れました。タイムカードでログインし直してください。' };
+    return { ok: false, error: 'ログインを確かめられませんでした：' + ((d && d.error) || '不明') };
+  } catch (e) {
+    return { ok: false, error: 'ログインを確かめられませんでした（通信エラー）。少し時間をおいてお試しください。' };
+  }
 }
 
 function withLock_(fn) {
