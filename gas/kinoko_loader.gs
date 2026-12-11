@@ -65,3 +65,9 @@ function runEntry_(fnName, arg) {
 function doGet(e) { return runEntry_('doGet', e); }
 function doPost(e) { return runEntry_('doPost', e); }
 function setup() { return runEntry_('setup'); }
+
+/* 権限の確認用（呼ばれません）。本体が使う Google のサービスをここに書いておくと、最初の許可で一緒に許可されます */
+function permissions_() {
+  SpreadsheetApp.openById(''); SpreadsheetApp.create(''); DriveApp.getFoldersByName(''); DriveApp.getFileById('');
+  UrlFetchApp.fetch(''); LockService.getScriptLock(); CacheService.getScriptCache();
+}
