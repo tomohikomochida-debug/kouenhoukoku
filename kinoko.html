@@ -73,11 +73,17 @@ textarea{min-height:76px;resize:vertical}
 .rec-photo{width:68px;height:68px;border-radius:8px;object-fit:cover;background:#ECEAE2;flex:0 0 68px}
 .dict-item{border-bottom:1px solid var(--line);padding:10px 2px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .dict-item:last-child{border-bottom:none}
+.dict-thumb{width:56px;height:56px;flex:0 0 56px;border-radius:8px;background:#E8E5DC;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--bark);text-align:center}
+.dict-thumb img{width:100%;height:100%;object-fit:cover}
 .spec-list{margin:0;padding:0;list-style:none}
 .spec-item{padding:7px 0;border-bottom:1px solid #ECEAE2;font-size:14px}
 .spec-item:last-child{border-bottom:none}
 .spec-tag{display:inline-block;color:var(--leaf);font-weight:700;margin-right:4px}
-.modal{display:none;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.5);padding:16px 10px;overflow-y:auto}
+.modal{display:none;position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.5);padding:calc(12px + env(safe-area-inset-top)) 10px calc(16px + env(safe-area-inset-bottom));overflow-y:auto;-webkit-overflow-scrolling:touch}
+.modal-head{position:sticky;top:env(safe-area-inset-top);z-index:2;background:var(--card);margin:-16px -16px 8px;padding:12px 16px 10px;box-shadow:0 -40px 0 var(--card);border-radius:12px 12px 0 0;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.modal-head #modalName{font-size:18px;font-weight:700;color:var(--leaf)}
+.modal-head .btn{flex:0 0 auto;width:auto;min-height:44px;padding:8px 18px;font-size:15px}
+.modal-head #modalName{flex:1;min-width:0}
 .modal.open{display:block}
 .modal-box{max-width:640px;margin:0 auto;background:var(--card);border-radius:12px;padding:16px;position:relative}
 .modal-photos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
@@ -332,9 +338,9 @@ textarea{min-height:76px;resize:vertical}
 <!-- 図鑑詳細モーダル -->
 <div class="modal" id="dictModal" aria-hidden="true">
   <div class="modal-box">
-    <div class="card-title" style="margin-bottom:6px">
+    <div class="modal-head">
       <span id="modalName"></span>
-      <button type="button" class="btn btn-sm" id="btnCloseModal">閉じる</button>
+      <button type="button" class="btn" id="btnCloseModal">閉じる</button>
     </div>
     <div id="modalBadges" style="margin-bottom:6px"></div>
     <div id="modalSci" class="small" style="margin-bottom:8px"></div>
@@ -343,6 +349,7 @@ textarea{min-height:76px;resize:vertical}
     <ul id="modalBody" class="spec-list"></ul>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnUseFromModal">このキノコで記録を作る</button>
+      <button type="button" class="btn" id="btnCloseModal2">閉じる</button>
     </div>
   </div>
 </div>
@@ -946,7 +953,7 @@ async function fetchTrustedPhotos(sciName) {
     if (list.length) {
       state.imgCache[sciName] = list;
       const keys = Object.keys(state.imgCache);
-      if (keys.length > 100) delete state.imgCache[keys[0]];
+      if (keys.length > 150) delete state.imgCache[keys[0]];
       lsSet(K_IMG_CACHE, state.imgCache);
     }
     return list;
@@ -1185,8 +1192,10 @@ function renderDict() {
   }
   box.innerHTML = list.map((m) => {
     const rCls = m.risk === '高' ? 'b-high' : (m.risk === '中' ? 'b-mid' : 'b-low');
+    const th = thumbOf(m.sci);
     return '<div class="dict-item" data-id="' + esc(m.id) + '">' +
-      '<div style="min-width:0">' +
+      '<div class="dict-thumb" data-sci="' + esc(m.sci) + '">' + (th ? '<img src="' + esc(th) + '" alt="" loading="lazy">' : '写真') + '</div>' +
+      '<div style="min-width:0;flex:1">' +
       '<div style="font-weight:700;font-size:15px">' + esc(m.name) + ' <span class="small">（' + esc(m.family) + '）</span></div>' +
       '<div style="margin-top:2px">' +
       '<span class="badge ' + rCls + '">危険度:' + esc(m.risk) + '</span>' +
@@ -1194,6 +1203,50 @@ function renderDict() {
       '<div class="small" style="margin-top:3px">' + esc(m.trees) + '</div>' +
       '</div><span class="small">詳細 ›</span></div>';
   }).join('');
+  watchDictThumbs();
+}
+
+// ---- 図鑑の一覧の小さい写真（画面に見えた分だけ、少しずつ取りに行く） ----
+function thumbOf(sci) {
+  const c = state.imgCache[sci];
+  return (Array.isArray(c) && c[0]) ? c[0].url.replace('/medium.', '/small.') : '';
+}
+let thumbObserver = null;
+const thumbQueue = [];
+let thumbBusy = 0;
+function watchDictThumbs() {
+  const els = Array.from(document.querySelectorAll('#dictListCard .dict-thumb'));
+  if (!('IntersectionObserver' in window)) { els.slice(0, 20).forEach(queueThumb); return; }
+  if (thumbObserver) thumbObserver.disconnect();
+  thumbObserver = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (!en.isIntersecting) return;
+      thumbObserver.unobserve(en.target);
+      queueThumb(en.target);
+    });
+  }, { rootMargin: '200px' });
+  els.forEach((el) => { if (!el.querySelector('img')) thumbObserver.observe(el); });
+}
+function queueThumb(el) {
+  thumbQueue.push(el);
+  pumpThumbs();
+}
+function pumpThumbs() {
+  while (thumbBusy < 2 && thumbQueue.length) {
+    const el = thumbQueue.shift();
+    if (!el.isConnected || el.querySelector('img')) continue;
+    const sci = el.dataset.sci;
+    thumbBusy++;
+    el.textContent = '読込中';
+    fetchTrustedPhotos(sci).then(() => {
+      const url = thumbOf(sci);
+      document.querySelectorAll('#dictListCard .dict-thumb[data-sci="' + CSS.escape(sci) + '"]').forEach((t) => {
+        t.innerHTML = url ? '<img src="' + esc(url) + '" alt="">' : '写真なし';
+      });
+    }).finally(() => {
+      setTimeout(() => { thumbBusy--; pumpThumbs(); }, 350);   // 写真の提供元に負担をかけないよう間をあける
+    });
+  }
 }
 
 function openDictModal(id) {
@@ -1225,6 +1278,7 @@ function openDictModal(id) {
 
   $('dictModal').classList.add('open');
   $('dictModal').setAttribute('aria-hidden', 'false');
+  $('dictModal').scrollTop = 0;
   history.pushState({ view: 'modal', id: id }, '');
 
   fetchTrustedPhotos(m.sci).then((imgs) => {
@@ -1776,6 +1830,7 @@ function bindEvents() {
     if (item && item.dataset.id) openDictModal(item.dataset.id);
   };
   $('btnCloseModal').onclick = () => closeModalById('dictModal');
+  $('btnCloseModal2').onclick = () => closeModalById('dictModal');
   $('dictModal').onclick = (e) => { if (e.target === $('dictModal')) closeModalById('dictModal'); };
   $('btnUseFromModal').onclick = () => {
     if (!state.modalItem) return;
