@@ -22,7 +22,7 @@ function doGet(e) {
         used: st.used,
         limit: st.limit,
         remaining: Math.max(0, st.limit - st.used),
-        hasKey: !!PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY')
+        hasKey: !!geminiKey_()
       });
     }
     return jsonOut_({ ok: false, error: '不明な依頼です（' + action + '）' });
@@ -115,7 +115,7 @@ function handleIdentify_(body) {
   body.by = me.disp || body.by || '';
   return withLock_(function () {
     var props = PropertiesService.getScriptProperties();
-    var apiKey = props.getProperty('GEMINI_API_KEY');
+    var apiKey = geminiKey_();
     if (!apiKey) {
       return {
         ok: false,
@@ -375,6 +375,12 @@ function withLock_(fn) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// AIの鍵。「ここに鍵を貼る」などの仮の文字のままなら、まだ無いものとして扱う
+function geminiKey_() {
+  var k = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  return k.length >= 30 && !/[^\x21-\x7e]/.test(k) ? k : '';
 }
 
 function jsonOut_(obj) {
