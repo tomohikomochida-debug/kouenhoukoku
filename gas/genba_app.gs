@@ -68,7 +68,9 @@ var SHEETS = {
   zaizaiOrders: { name: '残材処分の指示番号', head: ['key', 'site', 'order', 'contract', 'by', 'at'] },   // 残材処分の記録（一台＝key）の公共の現場ごとの指示番号。記録そのものは残材処分のGAS
   yudo:      { name: '交通誘導員', head: ['id', 'date', 'company', 'kind', 'count', 'start', 'end', 'contract', 'routes', 'place', 'ticketSite', 'names', 'memo', 'fileId', 'mime', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 警備会社の伝票1枚＝1行。kind：A（有資格者）／B。routes：[{site,order}]（路線名・指示番号、JSON）。伝票の画像は「社内アプリ ＞ 交通誘導員の伝票」
   shiji:     { name: '指示書', head: ['id', 'contract', 'fy', 'no', 'park', 'code', 'addr', 'date', 'item', 'target', 'boss', 'pdfId', 'pdfName', 'state', 'stateBy', 'stateAt', 'memo', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 施工指示書1枚＝1行（案件アプリ）。no＝指示の回（数字）。state：''（作業中）／確認待ち／直してほしい／提出済／削除。PDFは「社内アプリ ＞ 指示書」
-  shashinPhotos: { name: '工事写真',     head: ['photoId', 'siteId', 'site', 'contract', 'itemId', 'stage', 'koshu', 'sokuten', 'jushu', 'kikaku', 'biko', 'takenAt', 'by', 'lat', 'lng', 'acc', 'heading', 'fileName', 'fileId', 'url', 'at', 'excluded', 'state', 'replaces', 'rawFileId', 'kanshu', 'msId', 'msRawId', 'msGone', 'kai'] }   // 写真1枚1行。写真は「社内アプリ ＞ 工事写真 ＞ 委託名 ＞ 現場名」
+  shashinPhotos: { name: '工事写真',     head: ['photoId', 'siteId', 'site', 'contract', 'itemId', 'stage', 'koshu', 'sokuten', 'jushu', 'kikaku', 'biko', 'takenAt', 'by', 'lat', 'lng', 'acc', 'heading', 'fileName', 'fileId', 'url', 'at', 'excluded', 'state', 'replaces', 'rawFileId', 'kanshu', 'msId', 'msRawId', 'msGone', 'kai'] },   // 写真1枚1行。写真は「社内アプリ ＞ 工事写真 ＞ 委託名 ＞ 現場名」
+  quizProg:  { name: '知識クイズの進み具合', head: ['key', 'staffId', 'name', 'hen', 'lv', 'summary', 'state', 'updatedAt'] },   // 1人×1編で1行。summary＝親方が見る集計、state＝本人の記録（別の端末で続きをするため）
+  quizFlags: { name: '知識クイズの指摘', head: ['id', 'hen', 'pid', 'qi', 'point', 'question', 'memo', 'staffId', 'name', 'state', 'at', 'doneBy', 'doneAt'] }   // 「この問題おかしい」
 };
 var JSON_COLS = ['stops', 'items', 'steps', 'notes'];
 
@@ -577,6 +579,7 @@ function doPost(e) {
     if (b.app === 'timecard') return tcMod_().doPost(e);   // タイムカード（本体は gas/timecard_app.gs）
     if (b.app === 'jiko') return out_(jikoPost_(b));       // 事故報告（本人確認はタイムカードのログイン）
     if (b.app === 'shikaku') return out_(shikakuPost_(b)); // 資格・免許（本人は自分の分、親方・事務担当は全員分）
+    if (b.app === 'quiz') return out_(quizPost_(b));       // 持田園 知識クイズ（本人は自分の分、親方・事務担当は全員の進み具合）
     if (b.app === 'sharyo' && /^ins/.test(String(b.mode || ''))) return out_(vinsPost_(b));   // 車の保険（ログインした人だけ）
     if (b.app === 'sharyo' && b.mode === 'docData') return out_(vehDocData_(b));   // 書類の中身をアプリの中で見る（ログインした人だけ）
     var key = (b.app || '') + ':' + (b.mode || '');
@@ -5052,4 +5055,63 @@ function shijiState_(b) {
   upsert_('shiji', 'id', 'J', o, by);
   var row = rows_('shiji').filter(function (x) { return String(x.id) === id; })[0];
   return { ok: true, prev: prev, item: row && row.state !== '削除' ? shijiOut_(row) : null };
+}
+
+
+/* ================================================================
+ *  持田園 知識クイズ（jumoku_quiz.html）
+ *  ・ログインはタイムカードと同じ（token）
+ *  ・本人は自分の記録だけ。親方・事務担当は全員の進み具合と「この問題おかしい」を見られる
+ *  ・記録の本体は端末にあり、ここには控え（state）と親方が見る集計（summary）を置く
+ * ================================================================ */
+var QUIZ_HENS = ['jumoku', 'zoen'];
+function quizPost_(b) {
+  try {
+    var me = jkMe_(b.token), m = String(b.mode || ''), admin = me.role === 'boss' || me.role === 'office';
+    switch (m) {
+      case 'init':  return quizInit_(me, admin);
+      case 'save':  return withLockRaw_(function () { return quizSave_(b, me); });
+      case 'all':   if (!admin) return { ok: false, error: 'みんなの進み具合は親方と事務担当だけが見られます' }; return quizAll_();
+      case 'flag':  return withLockRaw_(function () { return quizFlag_(b, me); });
+      case 'flags': if (!admin) return { ok: false, error: '指摘の一覧は親方と事務担当だけが見られます' }; return { ok: true, flags: rows_('quizFlags').filter(function (f) { return f.state !== '削除'; }) };
+      case 'flagState':
+        if (!admin) return { ok: false, error: '親方と事務担当だけができます' };
+        return withLockRaw_(function () { upsert_('quizFlags', 'id', 'Q', { id: String(b.id || ''), state: b.state === '対応済み' ? '対応済み' : '', doneBy: b.state === '対応済み' ? me.disp : '', doneAt: b.state === '対応済み' ? now_() : '' }, me.disp); return { ok: true }; });
+      default: return { ok: false, error: 'unknown mode: quiz:' + m };
+    }
+  } catch (err) { return { ok: false, error: err.message || String(err), code: err.auth ? 'auth' : '' }; }
+}
+function quizInit_(me, admin) {
+  var mine = {};
+  rows_('quizProg').forEach(function (r) { if (String(r.staffId) === me.id) mine[r.hen] = { state: r.state ? String(r.state) : '', updatedAt: r.updatedAt }; });
+  return { ok: true, me: me, admin: admin, mine: mine, now: now_() };
+}
+function quizSave_(b, me) {
+  var hen = String(b.hen || ''); if (QUIZ_HENS.indexOf(hen) < 0) return { ok: false, error: '編がわかりません' };
+  var sum = b.summary || {}, st = typeof b.state === 'string' ? b.state : JSON.stringify(b.state || {});
+  if (st.length > 48000) st = '';   // 1つのマスに入りきらないときは控えを置かない（集計は置く）
+  upsert_('quizProg', 'key', '', { key: me.id + ':' + hen, staffId: me.id, name: me.disp, hen: hen, lv: Number(sum.lv) || 1, summary: JSON.stringify(sum), state: st }, me.disp);
+  return { ok: true, at: now_() };
+}
+function quizAll_() {
+  var staff = jkStaff_(), by = {};
+  rows_('quizProg').forEach(function (r) {
+    var s = {}; try { s = JSON.parse(r.summary || '{}'); } catch (e) {}
+    (by[String(r.staffId)] = by[String(r.staffId)] || {})[r.hen] = Object.assign(s, { updatedAt: r.updatedAt });
+  });
+  var list = staff.map(function (s) { return { id: s.id, name: s.disp || s.name, hens: by[s.id] || {} }; });
+  Object.keys(by).forEach(function (id) {   // 名簿から外れた人の記録も消さずに出す
+    if (!staff.some(function (s) { return s.id === id; })) {
+      var r = rows_('quizProg').filter(function (x) { return String(x.staffId) === id; })[0];
+      list.push({ id: id, name: (r && r.name) || id, hens: by[id], gone: true });
+    }
+  });
+  var flags = rows_('quizFlags').filter(function (f) { return !f.state; }).length;
+  return { ok: true, people: list, flagsOpen: flags, now: now_() };
+}
+function quizFlag_(b, me) {
+  var f = b.flag || {};
+  var r = upsert_('quizFlags', 'id', 'Q', { hen: String(f.hen || ''), pid: String(f.pid || ''), qi: Number(f.qi) || 0, point: String(f.point || '').slice(0, 200), question: String(f.question || '').slice(0, 500),
+    memo: String(f.memo || '').slice(0, 1000), staffId: me.id, name: me.disp, state: '', at: now_() }, me.disp);
+  return { ok: true, id: r.id };
 }
