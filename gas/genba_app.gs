@@ -57,7 +57,8 @@ var SHEETS = {
   chosaDocs: { name: '現場調査の設計書', head: ['id', 'name', 'fileId', 'mime', 'size', 'book', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 単価のもとにした設計書（ファイルは「現場調査データ ＞ 設計書」）
   parkHist:  { name: '公園報告の履歴', head: ['hid', 'id', 'atMs', 'at', 'by', 'figures', 'fileId', 'img', 'map', 'size', 'ver', 'note'] },   // 前の版（30分に1回・人が変わったとき・戻す前）。画像は別ファイル（img/map＝その目印）で、同じ画像は1つだけ
   parks:     { name: '公園報告',     head: ['id', 'park', 'contract', 'order', 'date', 'figures', 'fileId', 'size', 'ver', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'genzai'] },   // 中身（図面・図形）は Drive の「公園報告データ」に1件1ファイルで置く。genzai＝発生材に使った残材処分の記録（JSON）
-  shashinItems:  { name: '工事写真の撮影項目', head: ['itemId', 'siteId', 'cat', 'name', 'jushu', 'kikaku', 'memo', 'lat', 'lng', 'src', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'kind', 'no', 'parkRec', 'parkFid', 'px', 'py', 'kai'] },   // 地図に置いた点（公園報告の図面の木なら、その記録と木の目印・図面上の位置も）。（樹木・除草・補修など）。現場マスタの現場IDでつなぐ
+  shashinItems:  { name: '工事写真の撮影項目', head: ['itemId', 'siteId', 'cat', 'name', 'jushu', 'kikaku', 'memo', 'lat', 'lng', 'src', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'kind', 'no', 'parkRec', 'parkFid', 'px', 'py', 'kai', 'done', 'doneBy', 'doneAt'] },   // 地図に置いた点（公園報告の図面の木なら、その記録と木の目印・図面上の位置も）。（樹木・除草・補修など）。現場マスタの現場IDでつなぐ
+  shashinZumen:  { name: '工事写真の図面', head: ['zid', 'siteId', 'name', 'n', 'fileId', 'size', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 番号つきの木の図面（位置図の画像＋木の番号・位置）。中身は Drive の「工事写真の図面」
   shashinInfo:   { name: '工事写真の案件情報', head: ['key', 'type', 'contract', 'fy', 'siteId', 'koji', 'orderer', 'sekosha', 'start', 'end', 'tpl', 'memo', 'by', 'at', 'updatedBy', 'updatedAt', 'stages', 'koshuList', 'opts'] },
   shashinKai:     { name: '工事写真の回', head: ['kaiId', 'scope', 'fy', 'name', 'order', 'start', 'rec', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 回（指示・作業期間）。委託は委託ごと（C|委託名）、そのほかは現場ごと（S|現場ID）。年度ごと
   shashinBoards:  { name: '工事写真の黒板', head: ['boardId', 'name', 'rows', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // みんなで作った黒板のひな型（rows は項目の並び・JSON）   // 委託は「委託名＋年度」、そのほかは現場ごと。一度入れたら全員が入力なしで撮影へ
@@ -200,6 +201,8 @@ var AI_ROUTES = [
   ['返事の読み取り',      '要点まとめ：親方の返事から、修理・お知らせの案を作る',         'sonnet',       100],
   ['事故_説明整理',       '事故報告：起きたことの説明を、要点と報告書の文に整える',       'opus',         30],
   ['黒板のひな型読み取り', '工事写真：黒板の写真から項目の並びを読み、ひな型にする',       'sonnet',       30],
+  ['樹木一覧読み取り',    '工事写真：作業樹木一覧表（PDFの文字）から番号・樹種・規格・作業を読み、食い違いを知らせる', 'sonnet', 50],
+  ['位置図の丸読み取り',  '工事写真：位置図の画像から番号の丸の位置を読む（人が直す前提の下書き）', 'sonnet',   50],
   ['車検証読み取り',      '車両：車検証からナンバー・車名・満了日を読む',                 'sonnet',       30],
   ['資格証仕分け',        '資格・免許：まとめて撮った何枚もの写真を、カードごとに組み分ける（Claudeだけ）', 'sonnet', 50],
   ['資格証読み取り',      '資格・免許：免許証・修了証の写真から、名前・番号・期限を読む（Claudeだけ）', 'sonnet', 100],
@@ -668,6 +671,9 @@ function doPost(e) {
       case 'shashin:updatePhoto': return withLock_(function () { return shashinUpdatePhoto_(b); });
       case 'shashin:updatePhotos': return withLock_(function () { (b.list || []).forEach(function (x) { shashinUpdatePhoto_(Object.assign({ by: b.by }, x)); }); return { ok: true }; });
       case 'shashin:readBoard':   return out_(shashinReadBoard_(b.data, b.mime));
+      case 'shashin:saveZumen':   return withLock_(function () { return shashinZumenSave_(b); });
+      case 'shashin:readTreeList': return out_(shashinReadTreeList_(b.text));
+      case 'shashin:readPins':    return out_(shashinReadPins_(b.data, b.mime, b.nos));
       case 'shashin:remoteSend':  return withLock_(function () { return shashinRemoteSend_(b); });
       case 'shashin:remoteAck':   return withLock_(function () { return shashinRemoteAck_(b); });
       case 'shashin:addSite':     return withLock_(function () { return addSitesFromNippou_([b.site], b.by); });
@@ -1786,7 +1792,8 @@ function shashinNum_(v) { return v === '' || v == null || isNaN(Number(v)) ? nul
 function shashinItemOut_(r) {
   return { id: r.itemId, siteId: r.siteId, cat: r.cat, kind: r.kind || '', no: r.no === '' || r.no == null ? '' : String(r.no), name: r.name, jushu: r.jushu, kikaku: r.kikaku, memo: r.memo,
     lat: shashinNum_(r.lat), lng: shashinNum_(r.lng), src: r.src, by: r.by,
-    parkRec: r.parkRec || '', parkFid: r.parkFid || '', px: shashinNum_(r.px), py: shashinNum_(r.py), kai: r.kai || '' };
+    parkRec: r.parkRec || '', parkFid: r.parkFid || '', px: shashinNum_(r.px), py: shashinNum_(r.py), kai: r.kai || '',
+    done: r.done === true || String(r.done) === 'true' || String(r.done) === '1', doneBy: r.doneBy || '', doneAt: r.doneAt || '' };
 }
 function shashinGet_(a, p) {
   if (a === 'msStatus') return msStatus_();
@@ -1810,6 +1817,7 @@ function shashinGet_(a, p) {
       shot: shot, counts: counts, last: last, admins: admins_() };
   }
   if (a === 'photoData') return shashinPhotoData_(p.fileId);
+  if (a === 'zumen') return shashinZumenGet_(p.id);
   if (a === 'remotePoll') return shashinRemotePoll_(p);
   if (a === 'parkShots') return shashinParkShots_(p);
   if (a === 'remoteStatus') return shashinRemoteStatus_(p);
@@ -1920,6 +1928,7 @@ function shashinSaveItems_(items, by) {
     var obj = { itemId: String(it.id), siteId: String(it.siteId), cat: it.cat || 'その他', kind: it.kind || '', no: it.no == null ? '' : String(it.no), name: it.name || '', jushu: it.jushu || '',
       kikaku: it.kikaku || '', memo: it.memo || '', lat: it.lat == null ? '' : it.lat, lng: it.lng == null ? '' : it.lng, src: it.src || 'manual', state: '有効',
       parkRec: it.parkRec || '', parkFid: it.parkFid || '', px: it.px == null ? '' : it.px, py: it.py == null ? '' : it.py, kai: it.kai || '' };
+    if (it.done !== undefined) { obj.done = it.done ? '1' : ''; obj.doneBy = it.done ? (it.doneBy || by || '') : ''; obj.doneAt = it.done ? (it.doneAt || now_()) : ''; }   // 作業済み（写真とは別に、やったことの印）
     if (!rows_('shashinItems').some(function (r) { return String(r.itemId) === obj.itemId; })) { obj.by = by || ''; obj.at = now_(); }
     upsert_('shashinItems', 'itemId', 'I', obj, by);
     n++;
@@ -1940,6 +1949,70 @@ function shashinReadBoard_(b64, mime) {
     return { label: String((r && r.label) || '').replace(/[\s　:：]/g, '').slice(0, 20), size: size, top: !!(r && r.top) };
   }).filter(function (r) { return r.label; });
   return { ok: true, name: String(j.name || '').slice(0, 30), rows: rows };
+}
+/* ---------- 番号つきの木の図面（工事写真で読み込んだ位置図＋木の番号・位置） ----------
+ *  ・中身（画像と木の一覧の JSON）は Drive の「工事写真の図面」に1図面＝1ファイル。保存し直すときは同じファイルの中身を入れかえる
+ *  ・番号は端末で作る（SZ…）。電波のない所で作っても、あとで同じ番号で送れる */
+function shashinZumenFolder_() {
+  var id = prop_('SHASHIN_ZUMEN_FOLDER_ID', '');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  var p = docsFolder_().getParents(), parent = p.hasNext() ? p.next() : DriveApp.getRootFolder();
+  var folder = subFolder_(parent, '工事写真の図面');
+  PropertiesService.getScriptProperties().setProperty('SHASHIN_ZUMEN_FOLDER_ID', folder.getId());
+  return folder;
+}
+function shashinZumenRow_(id) { var list = rows_('shashinZumen'); for (var i = 0; i < list.length; i++) if (String(list[i].zid) === String(id)) return list[i]; return null; }
+function shashinZumenGet_(id) {
+  var r = shashinZumenRow_(id);
+  if (!r || r.state === '削除') return { ok: false, error: 'この図面は見つかりませんでした（消されたかもしれません）' };
+  try { return { ok: true, data: DriveApp.getFileById(r.fileId).getBlob().getDataAsString('UTF-8'), item: { id: r.zid, siteId: r.siteId, name: r.name, n: Number(r.n) || 0, by: r.by, updated: r.updatedAt } }; }
+  catch (e) { return { ok: false, error: '図面のファイルを開けませんでした：' + e }; }
+}
+function shashinZumenSave_(b) {
+  var zid = String(b.zid || '').replace(/[^0-9a-zA-Z_-]/g, '').slice(0, 40), json = String(b.json || '');
+  if (!/^SZ/.test(zid) || !json) return { ok: false, error: '図面の番号か中身がありません' };
+  if (json.length > 20 * 1024 * 1024) return { ok: false, error: '大きすぎて保存できません（位置図の画像を小さくしてください）' };
+  var by = String(b.by || '').trim(), old = shashinZumenRow_(zid), name = (String(b.name || '').trim() || '図面') + '_' + zid + '.json';
+  name = name.replace(/[\\\/:*?"<>|]/g, '');
+  var file = null;
+  if (old && old.fileId) { try { file = DriveApp.getFileById(old.fileId); if (file.isTrashed()) file = null; else { file.setContent(json); if (file.getName() !== name) file.setName(name); } } catch (e) { file = null; } }
+  if (!file) file = shashinZumenFolder_().createFile(Utilities.newBlob(json, 'application/json', name));
+  var obj = { zid: zid, siteId: String(b.siteId || ''), name: String(b.name || ''), n: Number(b.n) || 0, fileId: file.getId(), size: Math.round(json.length / 1024) + 'KB', state: '有効' };
+  if (!old) { obj.by = by; obj.at = now_(); }
+  upsert_('shashinZumen', 'zid', 'SZ', obj, by);
+  return { ok: true, id: zid };
+}
+/* 作業樹木一覧表（PDFから取り出した文字）→ 木の一覧。写真のページの見出しとの食い違いも知らせる（人が確認する前提の下書き） */
+function shashinReadTreeList_(text) {
+  text = String(text || '').slice(0, 30000);
+  if (!text.trim()) return { ok: false, error: '読み取る文字がありません' };
+  var prompt = '次は、造園工事の「作業樹木一覧表」「位置図」「写真帳」などが入ったPDFから取り出した文字です（ページごとに【ページn】で区切り、1行は表の1行）。' +
+    '一覧表から、木ごとに 番号・樹種・作業（強剪定・萌芽更新・伐採・枯れ枝剪定など）・高さH(m)・幹周C(cm)・葉張W(m)・備考 を読み取ってください。' +
+    '幹周が「160（93・97）」「51・167」のように株立ちで書かれているときは、そのまま文字で返してください。数字は書いてあるまま（単位なし）。' +
+    '一覧表のほかに、写真のページの見出し（例：「7 コナラ 萌芽更新」「No.5 アラカシ 萌芽更新 H=9m C=60cm 備考：新規参入」）があれば、一覧表と比べて、樹種・作業・規格が食い違う番号を notes に短い日本語で書いてください（例：「No.7 作業が一覧表は強剪定、写真のページは萌芽更新」）。' +
+    'ほかに、おかしそうな値（例：幹周「47.46」は株立ちの「47・46」の書き間違いかもしれない、番号の抜け・重なり）も notes に書いてください。推測で値を埋めないでください。' +
+    '位置図（番号の丸が並んだ地図）がありそうなページ番号を mapPage に入れてください（分からなければ 0）。表題（案件名）があれば title に。' +
+    'JSONだけ返す：{"title":"","mapPage":0,"trees":[{"no":"1","jushu":"シラカシ","work":"強剪定","h":"12","c":"92","w":"7","memo":""}],"notes":[""]}' + '\n\n' + text;
+  var j = ai_('樹木一覧読み取り', [{ text: prompt }]) || {};
+  var trees = (Array.isArray(j.trees) ? j.trees : []).map(function (t) {
+    var s = function (v) { return String(v == null ? '' : v).trim().slice(0, 60); };
+    return { no: s(t.no), jushu: s(t.jushu), work: s(t.work), h: s(t.h), c: s(t.c), w: s(t.w), memo: s(t.memo) };
+  }).filter(function (t) { return t.no || t.jushu; });
+  return { ok: true, title: String(j.title || '').slice(0, 80), mapPage: Number(j.mapPage) || 0, trees: trees,
+    notes: (Array.isArray(j.notes) ? j.notes : []).map(function (x) { return String(x || '').slice(0, 120); }).filter(String).slice(0, 30) };
+}
+/* 位置図の画像 → 番号の丸の位置（左から・上から 0〜1000）。下書きなので、人が指で直す */
+function shashinReadPins_(b64, mime, nos) {
+  if (!b64) return { ok: false, error: '画像がありません' };
+  var list = (Array.isArray(nos) ? nos : []).map(String).slice(0, 200);
+  var prompt = 'これは造園工事の位置図（航空写真や図面の上に、木の番号を書いた丸が並んだ画像）です。' +
+    (list.length ? '番号 ' + list.join('、') + ' の丸を探してください。' : '番号の付いた丸をすべて探してください。') +
+    '丸の中心の位置を、画像の左端0〜右端1000、上端0〜下端1000 の数で答えてください。見つからない番号は入れないでください。地図の店名・道路名などの文字は丸ではありません。' +
+    'JSONだけ返す：{"pins":[{"no":"1","x":512,"y":340}]}';
+  var j = ai_('位置図の丸読み取り', [{ inline_data: { mime_type: mime || 'image/jpeg', data: b64 } }, { text: prompt }]) || {};
+  var pins = (Array.isArray(j.pins) ? j.pins : []).map(function (p) { return { no: String(p.no == null ? '' : p.no).trim(), x: Number(p.x), y: Number(p.y) }; })
+    .filter(function (p) { return p.no && isFinite(p.x) && isFinite(p.y) && p.x >= 0 && p.x <= 1000 && p.y >= 0 && p.y <= 1000; });
+  return { ok: true, pins: pins };
 }
 /* state：''＝ふつう、'削除'＝消した（ドライブの写真はゴミ箱へ。30日は戻せる）、'差し替え済'＝撮り直し・差し替えで入れ替わった（写真は残す。元に戻せる） */
 function shashinUpdatePhoto_(b) {
