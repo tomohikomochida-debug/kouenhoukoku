@@ -25,6 +25,9 @@ function doGet(e) {
         hasKey: !!geminiKey_()
       });
     }
+    if (action === 'refPhotos') {
+      return jsonOut_({ ok: true, photos: listRefPhotos_() });
+    }
     return jsonOut_({ ok: false, error: '不明な依頼です（' + action + '）' });
   } catch (err) {
     return jsonOut_({ ok: false, error: '読み込み中にエラーが起きました：' + err.message });
@@ -41,6 +44,12 @@ function doPost(e) {
     }
     if (action === 'ping') {
       return jsonOut_({ ok: true, app: 'kinoko' });
+    }
+    if (action === 'refPhotoSet') {
+      return jsonOut_(refPhotoSet_(body));
+    }
+    if (action === 'refPhotoState') {
+      return jsonOut_(refPhotoState_(body));
     }
     return jsonOut_({ ok: false, error: '対応していない操作です（' + action + '）' });
   } catch (err) {
@@ -342,10 +351,10 @@ function findOrCreateFolder_(parent, name) {
 function verifyLogin_(token) {
   token = String(token || '');
   if (!token) return { ok: false, code: 'auth', error: 'AIで判別するには、タイムカードでログインしてください。' };
-  var key = 'me_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8));
+  var key = 'me2_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8));
   var cache = CacheService.getScriptCache();
   var hit = cache.get(key);
-  if (hit) return { ok: true, disp: hit };
+  if (hit) { try { var hj = JSON.parse(hit); return { ok: true, disp: hj.disp, role: hj.role }; } catch (e0) {} }
   var url = PropertiesService.getScriptProperties().getProperty('MAIN_GAS_URL') || KINOKO_MAIN_GAS_URL;
   try {
     var res = UrlFetchApp.fetch(url, {
@@ -357,8 +366,9 @@ function verifyLogin_(token) {
     var d = JSON.parse(res.getContentText());
     if (d && d.ok && d.me) {
       var disp = String(d.me.disp || d.me.name || '社員');
-      cache.put(key, disp, 6 * 60 * 60);
-      return { ok: true, disp: disp };
+      var role = d.me.role === 'boss' ? 'boss' : (d.me.role === 'office' ? 'office' : (d.me.admin ? 'office' : 'staff'));
+      cache.put(key, JSON.stringify({ disp: disp, role: role }), 6 * 60 * 60);
+      return { ok: true, disp: disp, role: role };
     }
     if (d && d.code === 'auth') return { ok: false, code: 'auth', error: 'ログインの期限が切れました。タイムカードでログインし直してください。' };
     return { ok: false, error: 'ログインを確かめられませんでした：' + ((d && d.error) || '不明') };
@@ -387,4 +397,102 @@ function jsonOut_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+// ==================== 図鑑の写真を自社の写真に差し替える ====================
+// 写真はドライブ「社内アプリ ＞ 樹木キノコ判別 ＞ 図鑑の写真」に置き、どの種のどの枠に使うかを「図鑑の写真」シートに残す。
+// 差し替えても前の写真は消さない。いちばん新しい「使用中」の写真が図鑑に出る。
+// 「外す」と、その写真は「外した」になり、1つ前の写真（なければネットの写真）に戻る。外したものは「元に戻す」で使用中に戻せる。
+var REF_HEAD = ['記録番号', '種の番号', '和名', '学名', '枠', 'ファイルID', '撮った日', '撮った場所', '入れた人', '入れた日時', '状態'];
+
+function refSheet_() {
+  var ss = getSpreadsheet_();
+  if (!ss) throw new Error('管理用のスプレッドシートが見つかりません。GASで setup を実行してください。');
+  var sh = ss.getSheetByName('図鑑の写真');
+  if (!sh) {
+    sh = ss.insertSheet('図鑑の写真');
+    sh.getRange(1, 1, 1, REF_HEAD.length).setValues([REF_HEAD]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function refFolder_() {
+  var found = DriveApp.getFoldersByName('社内アプリ');
+  var root = found.hasNext() ? found.next() : DriveApp.createFolder('社内アプリ');
+  return findOrCreateFolder_(findOrCreateFolder_(root, '樹木キノコ判別'), '図鑑の写真');
+}
+
+// 種ごと・枠ごとに、使用中の写真を新しい順に並べて返す（最初の1枚が図鑑に出る）
+function listRefPhotos_() {
+  var ss = getSpreadsheet_();
+  if (!ss || !ss.getSheetByName('図鑑の写真')) return {};
+  var sh = ss.getSheetByName('図鑑の写真');
+  var n = sh.getLastRow() - 1;
+  if (n < 1) return {};
+  var rows = sh.getRange(2, 1, n, REF_HEAD.length).getValues();
+  var out = {};
+  rows.forEach(function (r) {
+    if (!r[0] || !r[1]) return;
+    var id = String(r[1]), slot = Number(r[4]) === 1 ? 1 : 0;
+    if (!out[id]) out[id] = [[], []];
+    out[id][slot].push({
+      key: String(r[0]), fileId: String(r[5]),
+      date: r[6] instanceof Date ? Utilities.formatDate(r[6], KINOKO_TZ, 'yyyy-MM-dd') : String(r[6] || ''),
+      place: String(r[7] || ''), by: String(r[8] || ''),
+      at: r[9] instanceof Date ? r[9].getTime() : 0, state: String(r[10] || '使用中')
+    });
+  });
+  Object.keys(out).forEach(function (id) {
+    out[id] = out[id].map(function (list) {
+      return list.sort(function (a, b) { return b.at - a.at; });
+    });
+  });
+  return out;
+}
+
+function refAdmin_(token) {
+  var me = verifyLogin_(token);
+  if (!me.ok) return me;
+  if (me.role !== 'boss' && me.role !== 'office') return { ok: false, error: '図鑑の写真を差し替えられるのは、親方と事務担当だけです。' };
+  return me;
+}
+
+function refPhotoSet_(body) {
+  var me = refAdmin_(body.token);
+  if (!me.ok) return me;
+  var id = String(body.id || ''), img = String(body.image || '');
+  if (!id || !img) return { ok: false, error: '種または写真がありません。' };
+  var m = img.match(/^data:(image\/[a-z]+);base64,(.+)$/);
+  if (!m) return { ok: false, error: '写真の形式を読み取れませんでした。' };
+  return withLock_(function () {
+    var key = 'R' + Utilities.formatDate(new Date(), KINOKO_TZ, 'yyyyMMddHHmmss') + Math.floor(Math.random() * 1000);
+    var blob = Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], id + '_' + (body.name || '') + '_' + key + '.jpg');
+    var f = refFolder_().createFile(blob);
+    f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    refSheet_().appendRow([key, id, String(body.name || ''), String(body.sci || ''), Number(body.slot) === 1 ? 1 : 0, f.getId(),
+      String(body.date || ''), String(body.place || ''), me.disp, new Date(), '使用中']);
+    return { ok: true, key: key, photos: listRefPhotos_() };
+  });
+}
+
+// 状態を「使用中」「外した」に切り替える（外す・元に戻す）
+function refPhotoState_(body) {
+  var me = refAdmin_(body.token);
+  if (!me.ok) return me;
+  var key = String(body.key || ''), st = body.state === '外した' ? '外した' : '使用中';
+  return withLock_(function () {
+    var sh = refSheet_();
+    var n = sh.getLastRow() - 1;
+    if (n < 1) return { ok: false, error: '写真の記録が見つかりません。' };
+    var keys = sh.getRange(2, 1, n, 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (String(keys[i][0]) === key) {
+        sh.getRange(i + 2, 11).setValue(st);
+        return { ok: true, photos: listRefPhotos_() };
+      }
+    }
+    return { ok: false, error: '写真の記録が見つかりません。' };
+  });
 }
