@@ -439,10 +439,17 @@ body.selOn #photos .scroll{padding-bottom:calc(var(--safe-b) + 290px)}
 .ziMapTools button.on{background:var(--pend);color:#fff}
 #ziMapWrap{position:relative;height:min(62vh,640px);background:#e9ece8;border-radius:10px;overflow:hidden}
 #ziMap{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#ziMapWrap.full{position:fixed;inset:0;z-index:700;height:auto;border-radius:0}
+#ziFullBar{position:absolute;left:8px;right:8px;top:calc(var(--safe-t) + 8px);z-index:2;gap:6px;align-items:center;background:rgba(255,255,255,.95);border-radius:12px;padding:8px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+#ziFullBar b{flex:1;font-size:13px}
+#ziFullBar button{background:#eef1ed;color:var(--main-d);border-radius:8px;padding:8px 10px;font-weight:700;font-size:13px}
+#ziFullBar button.on{background:var(--pend);color:#fff}
+#ziFullBar button:disabled{opacity:.4}
 #ziMapMsg{position:absolute;left:14px;right:14px;top:40%;transform:translateY(-50%);text-align:center;color:var(--sub);font-size:13px;line-height:1.7}
 #ziTapBar,#ziSelBar{display:flex;align-items:center;gap:8px;background:#fff8dc;border:1px solid #f5b400;border-radius:10px;padding:8px 10px;margin-bottom:8px;font-size:14px}
 #ziSelBar{background:#eef3ee;border-color:var(--main);margin:8px 0 0}
 #ziTapBar b,#ziSelBar b{flex:1}
+#ziTapBar b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}   /* 1行にして、タップのたびに図がずれないように */
 #ziTapBar button,#ziSelBar button{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-weight:700;font-size:13px}
 #ziUnplaced{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #ziUnplaced button{background:#fdecea;color:var(--warn);border-radius:99px;padding:6px 10px;font-weight:700;font-size:13px}
@@ -562,6 +569,8 @@ body.selOn #photos .scroll{padding-bottom:calc(var(--safe-b) + 290px)}
       <button id="mtLink" style="display:none">🔗 写真をつなぐ</button>
       <button id="mtHere" style="display:none">📍 現在地に置く</button>
       <button id="mtTap" style="display:none">👆 地図に置く</button>
+      <button id="mtZTap" style="display:none"></button>
+      <button id="mtZFix" style="display:none">✋ 番号の位置を直す</button>
       <span class="sp"></span>
       <button id="mtArrows">矢印：測点ごと</button>
       <button id="mtLayer">航空写真</button>
@@ -731,14 +740,17 @@ body.selOn #photos .scroll{padding-bottom:calc(var(--safe-b) + 290px)}
         <button id="ziPage" style="display:none">📄 PDFのページを選ぶ</button>
         <button id="ziAiPins" style="display:none">✨ AIで丸の位置を読む</button>
         <button id="ziTapMode" style="display:none">👆 番号の順にタップして置く</button>
+        <button id="ziAllBtn" style="display:none">✥ 全部まとめて動かす</button>
+        <button id="ziFullBtn" style="display:none">⛶ 大きく表示</button>
       </div>
       <div id="ziTapBar" style="display:none"></div>
       <div id="ziPages" style="display:none"></div>
-      <div id="ziMapWrap"><canvas id="ziMap"></canvas><div id="ziMapMsg">位置図の画像を選ぶと、ここに出ます。<br>位置図がないときは、あとで「撮影位置」の地図で木の場所を置けます。</div></div>
+      <div id="ziMapWrap"><canvas id="ziMap"></canvas>
+        <div id="ziFullBar" style="display:none"><b id="ziFullMsg"></b><button id="ziFullUndo">↶ 戻す</button><button id="ziFullAll">✥ まとめて</button><button id="ziFullClose">閉じる</button></div><div id="ziMapMsg">位置図の画像を選ぶと、ここに出ます。<br>位置図がないときは、あとで「撮影位置」の地図で木の場所を置けます。</div></div>
       <div id="ziSelBar" style="display:none"></div>
       <div id="ziUnplaced"></div>
       <details class="ziHelp" data-k="help3"><summary>置き方</summary>
-        <div>・番号の丸は、指でつかんで動かせます。2本の指で拡大・縮小できます<br>・「番号の順にタップ」：画面の番号を見ながら、1・2・3…の順に木の場所をタップします<br>・「AIで丸の位置を読む」：位置図の丸をAIが探して置きます（下書き。ずれていたら動かしてください）<br>・まだ置いていない番号は下に並びます。押すとその番号から置けます</div>
+        <div>・番号の丸は、指でつかんで動かせます（動かしている間は、指の上に拡大した図が出ます）。番号を選んでから正しい場所をタップしても動かせます<br>・青い輪の真ん中の十字が木の位置です。輪の中に元の図面の丸が見えるので、重なるように合わせてください<br>・全体が同じ向きにずれているときは「全部まとめて動かす」<br>・2本の指で拡大・縮小できます。「大きく表示」で画面いっぱいにできます<br>・「番号の順にタップ」：画面の番号を見ながら、1・2・3…の順に木の場所をタップします<br>・「AIで丸の位置を読む」：位置図の丸をAIが探して置きます（下書き。ずれていたら動かしてください）<br>・まだ置いていない番号は下に並びます。押すとその番号から置けます</div>
       </details>
     </details>
     <button class="btn" id="ziApply" style="margin-top:14px">この内容で作る</button>
@@ -1449,7 +1461,7 @@ function openAlbum(id,key,opt){
     ? `<div class="banner warn"><b>公共工事の現場です。</b>電子黒板の写真は納品写真として認められない可能性が高いため、黒板は<b>オフ</b>で始まります。実物の黒板を写し込むか、納品写真はミライ工事で撮影してください。</div>`
     : '';
   mapFittedFor=null; placing=null; ZV.fitted=null; if(ZV.on) showZumen(false); drawParkBanner(); go('album'); discoverParkRec(s); switchTab('photos'); renderItems();
-  if(!opt||opt.camera!==false){   // 案件をえらんだら、すぐ撮影モード（黒板は左下。タップで中身を入れる）
+  if((!opt||opt.camera!==false)&&!zStartOnZumen(id)){   // 案件をえらんだら、すぐ撮影モード（番号つきの木がある案件は、番号の図面から）（黒板は左下。タップで中身を入れる）
     curItem=null; const st=curStages(), b=boards[cur.id];
     if(!st.includes(b.stage)){ curStage=st[0]; setStageOnBoard(b,curStage); } else curStage=b.stage;
     saveAll(); openCamera();
@@ -1671,6 +1683,7 @@ async function prepareOffline(){
   renderPhotos();
 }
 function batchOrder(list){
+  if(list.length&&list.every(it=>isOwnZumen(it.parkRec))) return list.slice().sort((a,b)=>COLL.compare(String(a.no),String(b.no)));   // 番号つきの木は番号の順
   if(list.length<3||!list.every(it=>it.px!=null&&it.py!=null&&it.px!==''&&it.py!=='')) return list;
   const rest=list.slice(), out=[]; let c=rest.reduce((m,it)=>(Number(it.px)+Number(it.py)<Number(m.px)+Number(m.py)?it:m),rest[0]);
   while(rest.length){ rest.splice(rest.indexOf(c),1); out.push(c); if(!rest.length) break;
@@ -1734,11 +1747,12 @@ function drawCamLoc(){
   // ほかのまとめて撮る木（薄く）と、いまの木（赤い輪）
   if(BATCH) BATCH.ids.forEach((id,j)=>{ const o=items.find(q=>q.id===id), op=o&&o!==it&&itemPx(o); if(!op) return; const ox=(op.x-x)*k+W/2, oy=(op.y-y)*k+W/2; if(ox<0||oy<0||ox>W||oy>W) return;
     g.beginPath(); g.arc(ox,oy,big?7:4,0,7); g.strokeStyle=batchItemDone(id,BATCH.stage)?'rgba(30,150,80,.9)':'rgba(255,150,0,.9)'; g.lineWidth=2; g.stroke(); });
+  if(isOwnZumen(rec)) zCamLocNums(g,R,x,y,k,W,big,it);   // 番号つきの木：ほかの木の番号も出す（大きくしたら番号をタップで切りかえ）
   g.beginPath(); g.arc(W/2,W/2,big?16:10,0,7); g.strokeStyle='#e0241b'; g.lineWidth=big?4:3; g.stroke();
   g.beginPath(); g.arc(W/2,W/2,2.5,0,7); g.fillStyle='#e0241b'; g.fill();
   if(big){ g.fillStyle='rgba(0,0,0,.6)'; g.fillRect(0,W-28,W,28); g.fillStyle='#fff'; g.font='bold 14px sans-serif'; g.fillText(`赤い輪の木　${koshuLabel(it)} ${[it.kikaku,it.no?'No.'+it.no:''].filter(Boolean).join(' ')}`,8,W-9,W-16); }
 }
-$('#camLoc').addEventListener('click',e=>{ e.stopPropagation(); $('#camLoc').classList.toggle('big'); drawCamLoc(); });
+$('#camLoc').addEventListener('click',e=>{ e.stopPropagation(); if(zCamLocTap(e)) return; $('#camLoc').classList.toggle('big'); drawCamLoc(); });
 function scrollToSel(){ const el=document.querySelector('#photoGrid .ph.sel, #photoGrid .prow.sel'); if(el) el.scrollIntoView({block:'center'}); }
 /* 選んだ写真と同じ黒板（工種・規格・測点…）を作る。みんなの写真は工種・規格・測点だけ分かる */
 function boardFromPhoto(p){
@@ -2124,6 +2138,7 @@ const ZV={ on:false, rec:null, k:1, ox:0, oy:0, fitted:null };
 let ALN=null;   // 地図と合わせている途中 {pairs:[], pick:{f}}
 function zumenCanvas(){ return $('#zumen'); }
 async function showZumen(on){
+  $('#mtZTap').style.display='none'; $('#mtZFix').style.display='none';
   if(!on&&LINK){ LINK=null; drawLinkBar(); } $('#mtLink').style.display='none';
   ZV.on=on; $('#zumen').style.display=on?'block':'none'; $('#map').style.visibility=on?'hidden':'';
   $('#mtView').textContent=on?'🗺 地図':'📐 図面'; $('#mtAlign').style.display='none';
@@ -2134,7 +2149,7 @@ async function showZumen(on){
   const rec=parkRecOf(cur.id);
   if(!rec){ drawZumenMsg('この現場の図面はまだありません。<br>・<b>番号つきの木</b>（作業樹木一覧表・位置図・現場調査の案件）から作れます<br><button class="btn" id="zmImport" style="margin-top:10px">番号つきの木を読み込む</button><div style="font-size:12px;margin-top:10px">・公園の現場は、公園報告アプリで公園名を現場マスタと同じにして「☁️ クラウドに保存」すると、自動でここに出ます</div>'); const zb=$('#zmImport'); if(zb) zb.onclick=()=>zOpen({siteId:cur.id,key:cur.infoKey,from:'album'}); discoverParkRec(siteOf(cur.id)).then(()=>{ if(parkRecOf(cur.id)&&ZV.on) showZumen(true); }); return; }
   try{ drawZumenMsg('図面を読み込んでいます…'); const R=await loadParkRec(rec); ZV.rec=rec; $('#zumenMsg').style.display='none'; if(ZV.fitted!==rec) fitZumen(R); drawZumen();
-    const auto=R.d.geo&&R.d.geo.kind==='wm'; $('#mtAlign').style.display=auto?'none':''; const nU=unlinkedTargets().length; $('#mtLink').style.display=nU||LINK?'':'none'; $('#mtLink').textContent=`🔗 写真をつなぐ${nU?'（'+nU+'）':''}`; drawLinkBar(); $('#mtAlign').textContent=geoOf(cur.id)?'📍 地図と合わせ直す':'📍 地図と合わせる'; }
+    const auto=R.d.geo&&R.d.geo.kind==='wm'; $('#mtAlign').style.display=auto?'none':''; const nU=unlinkedTargets().length; $('#mtLink').style.display=nU||LINK?'':'none'; $('#mtLink').textContent=`🔗 写真をつなぐ${nU?'（'+nU+'）':''}`; drawLinkBar(); $('#mtAlign').textContent=geoOf(cur.id)?'📍 地図と合わせ直す':'📍 地図と合わせる'; zUpdateTools(); }
   catch(e){ drawZumenMsg('図面を読み込めませんでした：'+esc(e.message||e)); }
 }
 function drawZumenMsg(h){ const m=$('#zumenMsg'); m.innerHTML=h; m.style.display='block'; const c=zumenCanvas(); c.getContext('2d').clearRect(0,0,c.width,c.height); }
@@ -2276,7 +2291,9 @@ function onZumenTree(f){
     const old=items.find(i=>i.siteId===cur.id&&i.parkFid===treeFid(f));
     if(old&&targets().find(x=>x.key==='I|'+old.id&&x.photos.length)&&!confirm('この木にはもう写真がつながっています。いっしょにつなぎますか？')) return;
     linkTarget(t,f).then(()=>{ toast(`${t.label} ${t.sub||''} をつなぎました`,1800); LINK.sel=null; drawLinkBar(); drawZumen(); }); return; }
-  const it=itemForTree(cur.id,ZV.rec,f); openPointSheet(it.id); drawZumen();
+  const it=itemForTree(cur.id,ZV.rec,f);
+  if(isOwnZumen(ZV.rec)&&zTapShoot()){ zShootTree(it); return; }   // 番号つきの木：番号をタップ → すぐその木の撮影
+  openPointSheet(it.id); drawZumen();
 }
 /* 地図と合わせる：①木をタップ → その木の場所を「いまここ」か「地図でさす」 ×2本 */
 function alignStart(){
@@ -3633,6 +3650,7 @@ function updateCamInfo(){
 function updateCamUI(){
   if(typeof updateRmtUI==='function') updateRmtUI();
   const kb=$('#camKan'); if(kb&&cur){ const on=kanshuWanted(); kb.style.display=on?'':'none'; const k=kanshuOf(boards[cur.id]); kb.textContent=k?`📏 ${k.C}cm`:'📏 幹周'; }
+  if($('#camNo')) $('#camNo').textContent=(curItem&&isOwnZumen(curItem.parkRec))?'次の木 ▸':'測点＋1';
   if(cur&&$('#camStage')){ const s=curStage||boards[cur.id].stage||''; $('#camStage').textContent=`${s||'状況'} ▸`; }
   $('#cmBoardV').textContent=boardOn?'ON':'OFF';
   $('#cmInfoV').textContent=S.showInfo?'出す':'出さない';
@@ -3793,7 +3811,7 @@ function setKanshu(b,r){
   b.biko=L.filter((l,i)=>l||i===L.length-1).join('\n');
 }
 $('#camKan').onclick=e=>{ e.stopPropagation(); openKanshuKP(); };
-$('#camNo').onclick=()=>{ const b=boards[cur.id]; bumpNo(b,1); curItem=null; curStage=curStages()[0]; setStageOnBoard(b,curStage); saveAll(); updateCamUI(); toast(`${b.sokuten}・${curStage}`,1200); };
+$('#camNo').onclick=()=>{ if(curItem&&isOwnZumen(curItem.parkRec)){ zNextTree(); return; } const b=boards[cur.id]; bumpNo(b,1); curItem=null; curStage=curStages()[0]; setStageOnBoard(b,curStage); saveAll(); updateCamUI(); toast(`${b.sokuten}・${curStage}`,1200); };
 $('#camStage').onclick=()=>{
   const st=curStages(), b=boards[cur.id], now=curStage||b.stage||'';
   const next=st[(st.indexOf(now)+1)%st.length]||st[0];
@@ -4088,7 +4106,7 @@ async function ziClearDraft(siteId){ try{ const db=await parkDB(); await new Pro
 async function zOpen(o){
   const s=siteOf(o.siteId); if(!s){ toast('現場が見つかりません'); return; }
   const rec=zRecFor(o.key,o.siteId);
-  ZI={ siteId:s.id, key:o.key, from:o.from||'album', zid:isOwnZumen(rec)?rec:'', title:'', trees:[], notes:[], img:null, imgData:'', src:'', undo:[], tap:null, sel:null, dirty:false };
+  ZI={ siteId:s.id, key:o.key, from:o.from||'album', zid:isOwnZumen(rec)?rec:'', title:'', trees:[], notes:[], img:null, imgData:'', src:'', undo:[], tap:null, sel:null, dirty:false, moveAll:false };
   $('#ziScope').innerHTML=`<b>${esc(s.name)}</b> の番号つきの木です。作ると、図面の木をタップして撮れるようになり、木ごとの進み具合（まだ・途中・済）が見えます。`;
   $('#ziUndo').disabled=true; ZV2.fitted=false;
   go('zImport');
@@ -4102,6 +4120,7 @@ async function zOpen(o){
   const op=LS.get('shashin_zi_open',{}); $$('#zImport details[data-k]').forEach(d=>{ if(op[d.dataset.k]!=null) d.open=op[d.dataset.k]; });   // 開け閉めは覚えておく
   if(!ZI.trees.length) ziOpenSec('#ziSecSrc',true);
   ziRender();
+  if(o.focus==='map'&&ZI.img){ ziOpenSec('#ziSecSrc',false); ziOpenSec('#ziSecMap',true); setTimeout(()=>ziFull(true),60); }   // 図面から「位置を直す」で来たときは、位置図を大きく
 }
 $$('#zImport details[data-k]').forEach(d=>d.addEventListener('toggle',()=>{ const op=LS.get('shashin_zi_open',{}); op[d.dataset.k]=d.open; LS.set('shashin_zi_open',op); if(d.id==='ziSecMap'&&d.open) setTimeout(()=>{ ZV2.fitted=false; ziDraw(); },30); }));
 function ziFromZumen(R){
@@ -4111,6 +4130,7 @@ function ziFromZumen(R){
   if(R.img){ ZI.img=R.img; ZI.imgData=d.imgData||''; }
 }
 $('#ziBack').onclick=()=>{
+  ziFull(false);
   const back=()=>{ const f=ZI&&ZI.from; ZI=null; if(f==='info') go('info'); else { go('album'); if(cur) refreshAlbum(); } };
   if(ZI&&ZI.dirty) toast('書きかけは、この端末にとってあります',2500);
   back();
@@ -4346,6 +4366,7 @@ function ziRender(){
   $('#ziAiPins').style.display=ZI.img&&ZI.trees.length?'':'none';
   $('#ziTapMode').style.display=ZI.img&&ZI.trees.length?'':'none';
   $('#ziTapMode').classList.toggle('on',!!ZI.tap);
+  const hasPin=ZI.img&&ZI.trees.some(t=>t.fx!=null); $('#ziAllBtn').style.display=hasPin?'':'none'; $('#ziAllBtn').classList.toggle('on',!!ZI.moveAll); $('#ziFullBtn').style.display=ZI.img?'':'none'; ziFullBar();
   $('#ziImg').textContent=ZI.img?'🖼 位置図を変える':'🖼 位置図の画像を選ぶ';
   $('#ziMapMsg').style.display=ZI.img?'none':'';
   const un=ZI.img?ZI.trees.map((t,i)=>({t,i})).filter(x=>x.t.fx==null):[];
@@ -4371,36 +4392,71 @@ function ziDraw(){
   const x=c.getContext('2d'); x.setTransform(dpr,0,0,dpr,0,0); x.clearRect(0,0,c.clientWidth,c.clientHeight); if(!ZI.img) return;
   if(!ZV2.fitted) ziFit();
   x.drawImage(ZI.img,ZV2.ox,ZV2.oy,ZI.img.width*ZV2.k,ZI.img.height*ZV2.k);
-  const r=ziPinR(); x.textAlign='center'; x.textBaseline='middle';
-  ZI.trees.forEach((t,i)=>{ if(t.fx==null) return; const X=ZV2.ox+t.fx*ZI.img.width*ZV2.k, Y=ZV2.oy+t.fy*ZI.img.height*ZV2.k, sel=ZI.sel===i;
-    x.beginPath(); x.arc(X,Y,r,0,7); x.fillStyle=sel?'#f5b400':'rgba(255,255,255,.92)'; x.fill(); x.lineWidth=2.5; x.strokeStyle=sel?'#7a5a00':'#c0392b'; x.stroke();
-    const s=String(t.no); x.fillStyle='#7b1d12'; x.font=`800 ${s.length>2?10:12}px ${FONT}`; x.fillText(s,X,Y+0.5); });
-  x.textAlign='left';
+  ziDrawPins(x,ZV2.ox,ZV2.oy,ZV2.k,false);
+  if(ZV2.loupe) ziDrawLoupe(x,c.clientWidth,c.clientHeight);
 }
-function ziPinAt(px,py){ let best=-1,bd=ziPinR()+10; ZI.trees.forEach((t,i)=>{ if(t.fx==null) return; const d=Math.hypot(ZV2.ox+t.fx*ZI.img.width*ZV2.k-px, ZV2.oy+t.fy*ZI.img.height*ZV2.k-py); if(d<bd){ bd=d; best=i; } }); return best; }
+/* 番号の丸：中を抜いた輪にして、下の図面（元の番号の丸・木）が見えるようにする。番号は輪の右上の札に */
+function ziDrawPins(x,ox,oy,k,inLoupe){
+  const r=inLoupe?16:ziPinR(), all=ZI.moveAll;
+  ZI.trees.forEach((t,i)=>{ if(t.fx==null) return; const X=ox+t.fx*ZI.img.width*k, Y=oy+t.fy*ZI.img.height*k, sel=ZI.sel===i||all;
+    x.beginPath(); x.arc(X,Y,r,0,7); x.lineWidth=sel?3.5:2.5; x.strokeStyle='rgba(255,255,255,.95)'; x.stroke(); x.lineWidth=sel?2:1.6; x.strokeStyle=sel?'#e09a00':'#1565c0'; x.stroke();
+    x.beginPath(); x.moveTo(X-4,Y); x.lineTo(X+4,Y); x.moveTo(X,Y-4); x.lineTo(X,Y+4); x.lineWidth=1.5; x.strokeStyle=sel?'#e09a00':'#1565c0'; x.stroke();   // 真ん中の十字＝木の位置
+    if(inLoupe&&ZV2.loupe&&ZV2.loupe.i!==i) return;
+    const sN=String(t.no), fs=sN.length>2?10:12; x.font=`800 ${fs}px ${FONT}`; const w=Math.max(18,x.measureText(sN).width+8), tx=X+r*0.72, ty=Y-r*0.72-fs-3;
+    x.fillStyle=sel?'#e09a00':'#1565c0'; x.beginPath(); x.roundRect?x.roundRect(tx,ty,w,fs+5,4):x.rect(tx,ty,w,fs+5); x.fill();
+    x.fillStyle='#fff'; x.textAlign='center'; x.textBaseline='middle'; x.fillText(sN,tx+w/2,ty+(fs+5)/2+.5); x.textAlign='left'; x.textBaseline='alphabetic'; });
+}
+/* 指で動かしている間の虫めがね：指でかくれる所を、上に大きく出す */
+function ziDrawLoupe(x,W,H){
+  const L=ZV2.loupe, R=62, z=3, cx=Math.min(W-R-6,Math.max(R+6,L.x)), cy=L.y-R-46<R+6?L.y+R+46:L.y-R-46;
+  x.save(); x.beginPath(); x.arc(cx,cy,R,0,7); x.closePath(); x.fillStyle='#fff'; x.fill(); x.clip();
+  const k=ZV2.k*z, ox=cx-(L.x-ZV2.ox)*z, oy=cy-(L.y-ZV2.oy)*z;
+  x.drawImage(ZI.img,ox,oy,ZI.img.width*k,ZI.img.height*k); ziDrawPins(x,ox,oy,k,true); x.restore();
+  x.beginPath(); x.arc(cx,cy,R,0,7); x.lineWidth=3; x.strokeStyle='#333'; x.stroke();
+}
+function ziPinAt(px,py){ let best=-1,bd=ziPinR()+14; ZI.trees.forEach((t,i)=>{ if(t.fx==null) return; const d=Math.hypot(ZV2.ox+t.fx*ZI.img.width*ZV2.k-px, ZV2.oy+t.fy*ZI.img.height*ZV2.k-py); if(d<bd){ bd=d; best=i; } }); return best; }
 function ziToFrac(px,py){ return { fx:Math.max(0,Math.min(1,(px-ZV2.ox)/ZV2.k/ZI.img.width)), fy:Math.max(0,Math.min(1,(py-ZV2.oy)/ZV2.k/ZI.img.height)) }; }
 (function(){
   const c=$('#ziMap'), pts=new Map(); let st=null, pinch=null;
   c.addEventListener('pointerdown',e=>{ if(!ZI||!ZI.img) return; c.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
-    if(pts.size===1){ const pi=ZI.tap?-1:ziPinAt(e.offsetX,e.offsetY); st={x:e.offsetX,y:e.offsetY,ox:ZV2.ox,oy:ZV2.oy,pin:pi,moved:false,snap:pi>=0?ziSnap():null}; }
-    if(pts.size===2){ const [a,b]=[...pts.values()]; pinch={d:Math.hypot(a.x-b.x,a.y-b.y),k:ZV2.k,ox:ZV2.ox,oy:ZV2.oy,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2}; if(st) st.moved=true; } });
+    if(pts.size===1){ const pi=ZI.tap?-1:(ZI.moveAll?-2:ziPinAt(e.offsetX,e.offsetY)); st={x:e.offsetX,y:e.offsetY,ox:ZV2.ox,oy:ZV2.oy,pin:pi,moved:false,snap:pi!==-1?ziSnap():null,base:pi===-2?ZI.trees.map(t=>[t.fx,t.fy]):null}; }
+    if(pts.size===2){ const [a,b]=[...pts.values()]; pinch={d:Math.hypot(a.x-b.x,a.y-b.y),k:ZV2.k,ox:ZV2.ox,oy:ZV2.oy,cx:(a.x+b.x)/2,cy:(a.y+b.y)/2}; if(st){ st.moved=true; if(st.base) ZI.trees.forEach((t,i)=>{ t.fx=st.base[i][0]; t.fy=st.base[i][1]; }); st.pin=-1; } ZV2.loupe=null; } });
   c.addEventListener('pointermove',e=>{ if(!pts.has(e.pointerId)) return; pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
     if(pinch&&pts.size>=2){ const [a,b]=[...pts.values()], k=Math.max(0.05,Math.min(30,pinch.k*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d)); ZV2.ox=pinch.cx-(pinch.cx-pinch.ox)*k/pinch.k; ZV2.oy=pinch.cy-(pinch.cy-pinch.oy)*k/pinch.k; ZV2.k=k; ziDraw(); return; }
     if(!st) return; const dx=e.offsetX-st.x, dy=e.offsetY-st.y; if(Math.hypot(dx,dy)>5) st.moved=true; if(!st.moved) return;
-    if(st.pin>=0){ const f=ziToFrac(e.offsetX,e.offsetY); ZI.trees[st.pin].fx=f.fx; ZI.trees[st.pin].fy=f.fy; ZI.sel=st.pin; ziDraw(); }
+    if(st.pin===-2){ const fx=dx/ZV2.k/ZI.img.width, fy=dy/ZV2.k/ZI.img.height; ZI.trees.forEach((t,i)=>{ if(st.base[i][0]==null) return; t.fx=st.base[i][0]+fx; t.fy=st.base[i][1]+fy; }); ziDraw(); return; }   // 全部まとめて
+    if(st.pin>=0){ const f=ziToFrac(e.offsetX,e.offsetY); ZI.trees[st.pin].fx=f.fx; ZI.trees[st.pin].fy=f.fy; ZI.sel=st.pin; ZV2.loupe={x:e.offsetX,y:e.offsetY,i:st.pin}; ziDraw(); }
     else { ZV2.ox=st.ox+dx; ZV2.oy=st.oy+dy; ziDraw(); } });
   const up=e=>{ pts.delete(e.pointerId); if(pts.size<2) pinch=null; if(pts.size||!st) return;
-    const s=st; st=null;
-    if(s.pin>=0&&s.moved){ ZI.undo.push(s.snap); $('#ziUndo').disabled=false; ZI.dirty=true; ziSaveDraft(); ziRender(); return; }
-    if(s.moved) return;
+    const s=st; st=null; ZV2.loupe=null;
+    if(s.pin!==-1&&s.moved&&s.snap){ ZI.undo.push(s.snap); $('#ziUndo').disabled=false; ZI.dirty=true; ziSaveDraft(); ziRender(); return; }
+    if(s.moved){ ziDraw(); return; }
     if(ZI.tap){ ziTapPlace(s.x,s.y); return; }
-    const pi=ziPinAt(s.x,s.y); ZI.sel=pi>=0?pi:null; ziDraw(); ziSelBar(); };
-  c.addEventListener('pointerup',up); c.addEventListener('pointercancel',e=>{ pts.delete(e.pointerId); pinch=null; st=null; });
+    if(ZI.moveAll) return;
+    const pi=ziPinAt(s.x,s.y);
+    if(pi<0&&ZI.sel!=null&&ZI.trees[ZI.sel]){ ziPush(); const f=ziToFrac(s.x,s.y); ZI.trees[ZI.sel].fx=f.fx; ZI.trees[ZI.sel].fy=f.fy; ziRender(); return; }   // 番号を選んでから、正しい場所をタップしても動かせる
+    ZI.sel=pi>=0?pi:null; ziDraw(); ziSelBar(); };
+  c.addEventListener('pointerup',up); c.addEventListener('pointercancel',e=>{ pts.delete(e.pointerId); pinch=null; st=null; ZV2.loupe=null; ziDraw(); });
   c.addEventListener('wheel',e=>{ if(!ZI||!ZI.img) return; e.preventDefault(); const k=Math.max(0.05,Math.min(30,ZV2.k*(e.deltaY<0?1.15:1/1.15))); ZV2.ox=e.offsetX-(e.offsetX-ZV2.ox)*k/ZV2.k; ZV2.oy=e.offsetY-(e.offsetY-ZV2.oy)*k/ZV2.k; ZV2.k=k; ziDraw(); },{passive:false});
   window.addEventListener('resize',()=>{ if(ZI&&$('#zImport').classList.contains('active')){ ZV2.fitted=false; ziDraw(); } });
 })();
+/* 全部まとめて動かす（読み込んだ番号が、全体に同じ向きへずれているとき） */
+function ziMoveAll(on){ ZI.moveAll=on; ZI.tap=null; ZI.sel=null; ziRender(); if(on) toast('図面のどこかを指でつかんで動かすと、全部の番号がいっしょに動きます',3500); }
+/* 大きく表示（画面いっぱい） */
+function ziFull(on){
+  const w=$('#ziMapWrap'); w.classList.toggle('full',on); ZV2.fitted=false; setTimeout(ziDraw,30);
+  $('#ziFullBar').style.display=on?'flex':'none'; ziFullBar();
+}
+function ziFullBar(){ const b=$('#ziFullBar'); if(!b||!ZI) return; const t=ZI.tap&&ZI.trees[ZI.tap.i], s=ZI.sel!=null&&ZI.trees[ZI.sel];
+  $('#ziFullMsg').textContent=ZI.moveAll?'全部まとめて動かしています':t?`No.${t.no} の場所をタップ`:s?`No.${s.no}：指で動かすか、正しい場所をタップ`:'番号を指で動かす・番号を選んで場所をタップ';
+  $('#ziFullAll').classList.toggle('on',!!ZI.moveAll); $('#ziFullUndo').disabled=!ZI.undo.length; }
 /* 番号の順にタップして置く */
-function ziStartTap(i){ if(!ZI.img){ toast('先に位置図の画像を選んでください'); return; } const first=i!=null?i:ZI.trees.findIndex(t=>t.fx==null); ZI.tap={i:first<0?0:first}; ZI.sel=null; ziRender(); }
+function ziStartTap(i){ if(!ZI.img){ toast('先に位置図の画像を選んでください'); return; } ZI.moveAll=false; const first=i!=null?i:ZI.trees.findIndex(t=>t.fx==null); ZI.tap={i:first<0?0:first}; ZI.sel=null; ziRender(); }
+$('#ziAllBtn').onclick=()=>ziMoveAll(!ZI.moveAll);
+$('#ziFullBtn').onclick=()=>ziFull(true);
+$('#ziFullClose').onclick=()=>ziFull(false);
+$('#ziFullAll').onclick=()=>ziMoveAll(!ZI.moveAll);
+$('#ziFullUndo').onclick=()=>$('#ziUndo').onclick();
 $('#ziTapMode').onclick=()=>{ if(ZI.tap){ ZI.tap=null; ziRender(); return; } ziStartTap(); };
 function ziTapPlace(px,py){
   const i=ZI.tap.i, t=ZI.trees[i]; if(!t) { ZI.tap=null; ziRender(); return; }
@@ -4413,7 +4469,7 @@ function ziTapBar(){ const b=$('#ziTapBar'); if(!ZI.tap){ b.style.display='none'
   b.style.display='flex'; b.innerHTML=`<b>次：No.${esc(t.no)}${t.jushu?' '+esc(t.jushu):''} の場所をタップ</b><button id="ziTapSkip">飛ばす</button><button id="ziTapEnd">やめる</button>`;
   $('#ziTapSkip').onclick=()=>{ let n=-1; for(let k=1;k<=ZI.trees.length;k++){ const j=(ZI.tap.i+k)%ZI.trees.length; if(ZI.trees[j].fx==null&&j!==ZI.tap.i){ n=j; break; } } if(n<0){ ZI.tap=null; } else ZI.tap.i=n; ziRender(); };
   $('#ziTapEnd').onclick=()=>{ ZI.tap=null; ziRender(); }; }
-function ziSelBar(){ const b=$('#ziSelBar'); if(ZI.sel==null||!ZI.trees[ZI.sel]){ b.style.display='none'; return; } const t=ZI.trees[ZI.sel];
+function ziSelBar(){ ziFullBar(); const b=$('#ziSelBar'); if(ZI.sel==null||!ZI.trees[ZI.sel]){ b.style.display='none'; return; } const t=ZI.trees[ZI.sel];
   b.style.display='flex'; b.innerHTML=`<b>No.${esc(t.no)}${t.jushu?' '+esc(t.jushu):''}${t.work?' ・'+esc(t.work):''}<br><small style="font-weight:400;color:var(--sub)">指でつかむと動かせます</small></b><button id="ziSelOff">位置を外す</button><button id="ziSelClose">閉じる</button>`;
   $('#ziSelOff').onclick=()=>{ ziPush(); t.fx=null; t.fy=null; ZI.sel=null; ziRender(); };
   $('#ziSelClose').onclick=()=>{ ZI.sel=null; ziDraw(); ziSelBar(); }; }
@@ -4538,6 +4594,54 @@ if(DEMO){
     ZI.notes=['見本です。③の「番号の順にタップして置く」で、赤い丸の上を 1 から順にタップしてみてください'];
     ZI.src='見本'; await ziSetImage(c.toDataURL('image/jpeg',0.85)); ziOpenSec('#ziSecList',true); ziRender();
   };
+}
+
+
+/* ---- 番号の図面から撮る ----
+   ・番号つきの木がある案件を開くと、カメラではなく番号の図面から始まる
+   ・図面の番号をタップ → その木のまだ撮っていない状況でカメラへ（全部撮れていれば、写真と「済」の画面）
+   ・上の「タップ：撮る／済・写真」で、タップしたときの動きを切りかえられる（覚えておく）
+   ・カメラの右上の小さい図面にも番号が出る。大きくして番号をタップすると、カメラのままその木に切りかわる
+   ・カメラの「次の木 ▸」で、同じ状況のまま次の番号の木へ */
+const zTapShoot=()=>LS.get('shashin_ztap','shoot')==='shoot';
+function zStartOnZumen(id){
+  const rec=cur&&parkRecOf(id); if(!isOwnZumen(rec)||!items.some(i=>i.siteId===id&&i.parkRec===rec)) return false;
+  switchTab('mapPane'); setTimeout(()=>showZumen(true),80); return true;
+}
+function zUpdateTools(){
+  const b=$('#mtZTap'), own=ZV.on&&cur&&isOwnZumen(parkRecOf(cur.id)); b.style.display=own?'':'none'; $('#mtZFix').style.display=own?'':'none'; if(!own) return;
+  $('#mtZFix').onclick=()=>zOpen({siteId:cur.id,key:cur.infoKey,from:'album',focus:'map'});
+  b.textContent=zTapShoot()?'👆 タップ：撮る':'👆 タップ：済・写真'; b.classList.toggle('on',!zTapShoot());
+  b.onclick=()=>{ LS.set('shashin_ztap',zTapShoot()?'detail':'shoot'); zUpdateTools(); toast(zTapShoot()?'番号をタップすると、その木の撮影に入ります':'番号をタップすると、写真と「済にする」が出ます',2500); };
+  $('.legend').innerHTML=`<b>番号をタップ</b>で${zTapShoot()?'その木の撮影':'写真・済にする'}。塗り：白＝まだ　<span style="color:#b38f00">■</span>途中　<span style="color:#2e8b57">■</span>済<br>細い枠＝撮った状況（${curStages().join('・')}）${geoOf(cur.id)?'。矢印＝撮った場所→木':''}`;
+}
+function zShootTree(it){
+  const st=curStages(), t=targets().find(x=>x.key==='I|'+it.id), all=st.every(s=>(t&&t.done[s]>0)||shotLog[it.id]?.[s]);
+  if(all){ openPointSheet(it.id); toast('この木は全部撮れています',1800); return; }
+  BATCH=null; shootItem(it.id,nextStageOfItem(it)); toast(`No.${it.no} ${it.jushu||''}　${curStage}`,1500);
+}
+/* カメラの中で木を切りかえる（カメラは止めない） */
+function zSwitchTree(it,stage){
+  curItem=it; curStage=stage||nextStageOfItem(it); fillBoardFromItem(boards[cur.id],it,curStage); saveAll();
+  $('#camLoc').classList.remove('big'); updateCamUI(); drawCamLoc(); toast(`No.${it.no} ${it.jushu||''}　${curStage}`,1500);
+}
+function zTreesOf(rec){ return items.filter(i=>i.siteId===cur.id&&i.parkRec===rec&&itemPx(i)).sort((a,b)=>COLL.compare(String(a.no),String(b.no))); }
+function zNextTree(){
+  const L=zTreesOf(curItem.parkRec); if(!L.length) return; const i=L.findIndex(x=>x.id===curItem.id), nx=L[(i+1)%L.length];
+  zSwitchTree(nx,curStage);
+}
+function zCamLocNums(g,R,x,y,k,W,big,it){
+  zTreesOf(it.parkRec).forEach(o=>{ if(o.id===it.id) return; const p=itemPx(o), ox=(p.x-x)*k+W/2, oy=(p.y-y)*k+W/2; if(ox<-10||oy<-10||ox>W+10||oy>W+10) return;
+    const r=big?11:5; g.beginPath(); g.arc(ox,oy,r,0,7); g.fillStyle=ZFILL[treeState(o)]; g.fill(); g.strokeStyle='#2f6b3f'; g.lineWidth=big?2:1.5; g.stroke();
+    if(big){ g.fillStyle='#1d3b26'; g.font=`800 ${String(o.no).length>2?9:11}px ${FONT}`; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(o.no),ox,oy+.5); g.textAlign='left'; g.textBaseline='alphabetic'; } });
+  if(big){ g.fillStyle='rgba(0,0,0,.55)'; g.fillRect(0,0,W,24); g.fillStyle='#fff'; g.font='bold 12px sans-serif'; g.fillText('番号をタップすると、その木に切りかえ',8,16); }
+}
+function zCamLocTap(e){
+  const c=$('#camLoc'), it=curItem, rec=cur&&parkRecOf(cur.id); if(!c.classList.contains('big')||!it||!isOwnZumen(it.parkRec)) return false;
+  const R=parkCache[rec], ip=itemPx(it); if(!R||!R.img||!ip) return false;
+  const W=c.clientWidth, mpp=Number(R.d.scale)||0, span=Math.max(120,Math.min(R.img.width,R.img.height,mpp?60/mpp:900)), k=W/span, r=c.getBoundingClientRect(), tx=e.clientX-r.left, ty=e.clientY-r.top;
+  let best=null, bd=24; zTreesOf(it.parkRec).forEach(o=>{ const p=itemPx(o), d=Math.hypot((p.x-ip.x)*k+W/2-tx,(p.y-ip.y)*k+W/2-ty); if(d<bd){ bd=d; best=o; } });
+  if(!best) return false; if(best.id!==it.id) zSwitchTree(best); else { c.classList.remove('big'); drawCamLoc(); } return true;
 }
 
 /* ---- 進み具合（アルバムの上の帯） ---- */
