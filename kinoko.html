@@ -92,6 +92,13 @@ textarea{min-height:76px;resize:vertical}
 .ref-fig figcaption{position:absolute;left:6px;bottom:6px;font-size:11px;padding:2px 7px;border-radius:999px;color:#fff}
 .ref-jp{background:rgba(46,94,56,.85)}
 .ref-ext{background:rgba(150,90,20,.9)}
+.ref-own{background:rgba(40,70,120,.9)}
+.ref-edit{border:1px solid var(--line);border-radius:8px;padding:10px;margin:0 0 12px;background:var(--field)}
+.ref-edit-title{font-weight:700;font-size:14px;margin-bottom:6px}
+.ref-edit .btn-row{margin:6px 0}
+.ref-edit label.small{display:block;margin:6px 0}
+.ref-edit input[type=date],.ref-edit input[type=text]{display:block;width:100%;margin-top:3px}
+.ref-preview{width:100%;max-height:220px;object-fit:contain;border-radius:6px;background:#ECEAE2}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#22231F;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:60;display:none;align-items:center;gap:10px;max-width:92vw;box-shadow:0 4px 12px rgba(0,0,0,.25)}
 .toast.show{display:flex}
 .toast-undo{background:var(--tape);color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:13px;font-weight:700;cursor:pointer}
@@ -350,6 +357,7 @@ textarea{min-height:76px;resize:vertical}
     <div id="modalSci" class="small" style="margin-bottom:8px"></div>
     <div id="modalPhotoBox" class="modal-photos"></div>
     <div id="modalCredit" class="small" style="margin-bottom:10px"></div>
+    <div id="modalRefEdit" class="ref-edit" style="display:none"></div>
     <ul id="modalBody" class="spec-list"></ul>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="btnUseFromModal">このキノコで記録を作る</button>
@@ -561,6 +569,7 @@ const K_RECORDS = 'kinoko_records_v1';
 const K_TRASH = 'kinoko_trash_v1';
 const K_DRAFT = 'kinoko_draft_v2';
 const K_FOLDS = 'kinoko_folds_v2';
+const K_REF = 'kinoko_ref_photos_v1';   // 自社で撮った図鑑の写真の一覧（電波がないときのための控え）
 const K_IMG_CACHE = 'kinoko_inat_cache_v2';   // v2：国内の写真を優先（前の海外中心の写真は読み直す）
 const K_MASTERS = 'kinoko_masters_cache_v1';
 
@@ -595,6 +604,7 @@ function init() {
   allTrash.filter((x) => !state.trash.includes(x)).forEach((x) => PhotoDB.del(x.id));   // 30日を過ぎたものの写真も片付ける
   lsSet(K_TRASH, state.trash);
   state.imgCache = lsGet(K_IMG_CACHE, {});
+  state.ref = lsGet(K_REF, {});
 
   if (!GAS_URL) {
     $('demoBand').style.display = 'block';
@@ -612,6 +622,7 @@ function init() {
   checkLogin();
   loadMasters();
   if (GAS_URL) loadAiStatus();
+  if (GAS_URL) loadRefPhotos();
 
   history.replaceState({ view: 'tab', tab: 'check' }, '');
   migrateInlinePhotos().then(renderRecords);
@@ -942,6 +953,46 @@ function renderPhotoSlots() {
   });
 }
 
+// ==================== 自社で撮った図鑑の写真 ====================
+// 親方・事務担当が図鑑の写真を自社の写真に差し替えられる。写真はドライブに置き、社員みんなの図鑑に出る。
+// 自社の写真がある枠はそれを出し、ない枠だけネットの写真（国内優先）で補う。
+const driveImg = (fileId, w) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w' + (w || 800);
+const isRefAdmin = () => !!(state.me && (state.me.role === 'boss' || state.me.role === 'office' || state.me.admin));
+async function loadRefPhotos() {
+  try {
+    const res = await fetchWithTimeout(GAS_URL + '?action=refPhotos', {}, 15000);
+    const data = await res.json();
+    if (data && data.ok && data.photos) {
+      state.ref = data.photos;
+      lsSet(K_REF, state.ref);
+      refreshRefViews();
+    }
+  } catch (e) { /* 電波がないときは前回の控えを使う */ }
+}
+function refreshRefViews() {
+  document.querySelectorAll('#dictListCard .dict-thumb').forEach((t) => {
+    const u = thumbOf(t.dataset.sci);
+    if (u) t.innerHTML = '<img src="' + esc(u) + '" alt="">';
+  });
+  if (state.modalItem && $('dictModal').classList.contains('open')) showModalPhotos(state.modalItem);
+}
+// 枠ごとに、いま図鑑に出す自社の写真（なければ null）
+function ownPhotos(id) {
+  const r = (state.ref || {})[id];
+  return [0, 1].map((slot) => {
+    const list = (r && r[slot]) || [];
+    const p = list.find((x) => x.state !== '外した');
+    return p ? { url: driveImg(p.fileId, 800), own: true, key: p.key, slot: slot, date: p.date, place: p.place, by: p.by } : null;
+  });
+}
+async function photosFor(m) {
+  const own = ownPhotos(m.id);
+  if (own[0] && own[1]) return own;
+  const net = await fetchTrustedPhotos(m.sci);
+  let k = 0;
+  return own.map((p) => p || net[k++] || null).filter(Boolean);
+}
+
 // ==================== ネットから信頼できる画像を取得（研究グレード・再利用可・国内を優先） ====================
 // iNaturalist（市民と専門家が同定を確かめ合う記録の集まり）から、2人以上の同定が一致した「研究グレード」の写真だけを使う。
 // まず日本国内（place_id=6737）で撮られた記録を探し、足りないときだけ海外の記録で補って「海外の写真」と表示する。
@@ -1162,7 +1213,7 @@ function renderCandidates(title, summary, candidates) {
       if (thumb) thumb.textContent = '写真なし';
       return;
     }
-    fetchTrustedPhotos(m.sci).then((imgs) => {
+    photosFor(m).then((imgs) => {
       if (imgs.length) {
         thumb.innerHTML = '<img src="' + esc(imgs[0].url) + '" alt="' + esc(m.name) + '">';
       } else {
@@ -1240,6 +1291,9 @@ function renderDict() {
 
 // ---- 図鑑の一覧の小さい写真（画面に見えた分だけ、少しずつ取りに行く） ----
 function thumbOf(sci) {
+  const m = MUSHROOMS.find((x) => x.sci === sci);
+  const own = m ? ownPhotos(m.id).filter(Boolean) : [];
+  if (own.length) return own[0].url.replace('sz=w800', 'sz=w400');
   const c = state.imgCache[sci];
   return (Array.isArray(c) && c[0]) ? c[0].url.replace('/medium.', '/small.') : '';
 }
@@ -1285,6 +1339,7 @@ function openDictModal(id) {
   const m = MUSHROOMS.find((x) => x.id === id);
   if (!m) return;
   state.modalItem = m;
+  refPick = null;   // 前に開いた種の差し替え途中の写真は持ち越さない
   const rCls = m.risk === '高' ? 'b-high' : (m.risk === '中' ? 'b-mid' : 'b-low');
   $('modalName').textContent = m.name;
   $('modalBadges').innerHTML =
@@ -1313,15 +1368,27 @@ function openDictModal(id) {
   $('dictModal').scrollTop = 0;
   history.pushState({ view: 'modal', id: id }, '');
 
-  fetchTrustedPhotos(m.sci).then((imgs) => {
+  showModalPhotos(m);
+  renderRefEdit(m);
+}
+
+function showModalPhotos(m) {
+  photosFor(m).then((imgs) => {
     if (!state.modalItem || state.modalItem.id !== m.id) return;
     if (imgs.length) {
+      const tag = (im) => im.own ? '<figcaption class="ref-own">自社の写真' + (im.date ? '（' + esc(im.date) + '）' : '') + '</figcaption>'
+        : '<figcaption class="' + (im.jp ? 'ref-jp' : 'ref-ext') + '">' + (im.jp ? '国内の写真' : '海外の写真') + '</figcaption>';
       $('modalPhotoBox').innerHTML = imgs.map((im) =>
-        '<figure class="ref-fig"><img src="' + esc(im.url) + '" alt="' + esc(m.name) + '">' +
-        '<figcaption class="' + (im.jp ? 'ref-jp' : 'ref-ext') + '">' + (im.jp ? '国内の写真' : '海外の写真') + '</figcaption></figure>').join('');
-      $('modalCredit').innerHTML = '参照写真：iNaturalist の研究グレード（2人以上の同定が一致した記録）' +
-        (imgs.some((im) => !im.jp) ? '。海外の写真は日本のものと見た目が違うことがあるので、参考程度に見てください' : '') +
-        '<br>出典：' + imgs.map((im) => esc(im.credit) + (im.link ? '（<a href="' + esc(im.link) + '" target="_blank" rel="noopener">元の記録</a>）' : '')).join(' ／ ');
+        '<figure class="ref-fig"><img src="' + esc(im.url) + '" alt="' + esc(m.name) + '">' + tag(im) + '</figure>').join('');
+      const own = imgs.filter((im) => im.own), net = imgs.filter((im) => !im.own);
+      let h = '';
+      if (own.length) h += '自社撮影：' + own.map((im) => [im.by, im.date, im.place].filter(Boolean).map(esc).join('・')).join(' ／ ');
+      if (net.length) {
+        h += (h ? '<br>' : '') + 'ネットの写真：iNaturalist の研究グレード（2人以上の同定が一致した記録）' +
+          (net.some((im) => !im.jp) ? '。海外の写真は日本のものと見た目が違うことがあるので、参考程度に見てください' : '') +
+          '<br>出典：' + net.map((im) => esc(im.credit) + (im.link ? '（<a href="' + esc(im.link) + '" target="_blank" rel="noopener">元の記録</a>）' : '')).join(' ／ ');
+      }
+      $('modalCredit').innerHTML = h;
     } else {
       $('modalPhotoBox').innerHTML = '<div class="photo-slot">写真を取得できませんでした（電波があるときに再表示できます）</div>';
       $('modalCredit').textContent = '';
@@ -1329,7 +1396,93 @@ function openDictModal(id) {
   });
 }
 
+// ---- 図鑑の写真の差し替え（親方・事務担当だけ） ----
+let refPick = null;   // 差し替え中の写真 { slot, dataUrl }
+function renderRefEdit(m) {
+  const box = $('modalRefEdit');
+  if (!isRefAdmin() || !GAS_URL) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = 'block';
+  const own = ownPhotos(m.id);
+  if (refPick) {
+    box.innerHTML = '<div class="ref-edit-title">' + (refPick.slot + 1) + '枚目を差し替える写真</div>' +
+      '<img class="ref-preview" src="' + refPick.dataUrl + '" alt="">' +
+      '<label class="small">撮った日<input type="date" id="refDate" value="' + esc(refPick.date) + '"></label>' +
+      '<label class="small">撮った場所（任意）<input type="text" id="refPlace" value="' + esc(refPick.place) + '" placeholder="例：菅生緑地 サクラの根元"></label>' +
+      '<div class="btn-row"><button type="button" class="btn btn-primary" id="btnRefSave">図鑑に使う</button>' +
+      '<button type="button" class="btn" id="btnRefCancel">やめる</button></div>' +
+      '<div class="small" id="refMsg"></div>';
+    $('btnRefSave').onclick = () => saveRefPhoto(m);
+    $('btnRefCancel').onclick = () => { refPick = null; renderRefEdit(m); };
+    $('refPlace').oninput = (e) => { refPick.place = e.target.value; };
+    $('refDate').oninput = (e) => { refPick.date = e.target.value; };
+    return;
+  }
+  box.innerHTML = '<div class="ref-edit-title">図鑑の写真を自社の写真にする（親方・事務担当）</div>' +
+    [0, 1].map((slot) =>
+      '<div class="btn-row">' +
+      '<label class="btn" for="refFile' + slot + '">' + (slot + 1) + '枚目を差し替え</label>' +
+      '<input type="file" id="refFile' + slot + '" accept="image/*" style="display:none">' +
+      (own[slot] ? '<button type="button" class="btn" data-refoff="' + slot + '">' + (slot + 1) + '枚目の自社写真を外す</button>' : '') +
+      '</div>').join('') +
+    '<div class="small">差し替えた写真は社員みんなの図鑑に出ます。外すと、前の写真（なければネットの写真）に戻ります。</div>' +
+    '<div class="small" id="refMsg"></div>';
+  [0, 1].forEach((slot) => {
+    $('refFile' + slot).onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      resizeImageFile(file, 1280, 0.8).then((url) => {
+        refPick = { slot: slot, dataUrl: url, date: new Date().toISOString().slice(0, 10), place: '' };
+        renderRefEdit(m);
+      }).catch((err) => { $('refMsg').textContent = '写真を読み込めませんでした：' + err.message; });
+    };
+  });
+  box.querySelectorAll('[data-refoff]').forEach((b) => {
+    b.onclick = () => {
+      const p = own[Number(b.dataset.refoff)];
+      if (p) setRefState(m, p.key, '外した', (Number(b.dataset.refoff) + 1) + '枚目の自社写真を外しました');
+    };
+  });
+}
+async function refPost(body) {
+  const res = await fetchWithTimeout(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ token: state.token }, body))
+  }, 60000);
+  const data = await res.json();
+  if (!data || !data.ok) throw new Error((data && data.error) || '保存できませんでした');
+  state.ref = data.photos || {};
+  lsSet(K_REF, state.ref);
+  refreshRefViews();
+  return data;
+}
+async function saveRefPhoto(m) {
+  if (!refPick) return;
+  $('btnRefSave').disabled = true;
+  $('refMsg').textContent = '保存中…（電波によっては少しかかります）';
+  try {
+    const d = await refPost({ action: 'refPhotoSet', id: m.id, name: m.name, sci: m.sci, slot: refPick.slot,
+      image: refPick.dataUrl, date: refPick.date, place: refPick.place });
+    refPick = null;
+    renderRefEdit(m);
+    toast('図鑑の写真を差し替えました', () => setRefState(m, d.key, '外した', '差し替えを取り消しました'));
+  } catch (e) {
+    $('btnRefSave').disabled = false;
+    $('refMsg').textContent = '保存できませんでした：' + e.message + '（写真はこのまま残っています。もう一度押せます）';
+  }
+}
+async function setRefState(m, key, st, msg) {
+  try {
+    await refPost({ action: 'refPhotoState', key: key, state: st });
+    renderRefEdit(m);
+    toast(msg, st === '外した' ? () => setRefState(m, key, '使用中', '元に戻しました') : undefined);
+  } catch (e) {
+    showError('図鑑の写真を変えられませんでした：' + e.message);
+  }
+}
+
 function closeDictModal() {
+  refPick = null;
   if ($('dictModal').classList.contains('open')) {
     $('dictModal').classList.remove('open');
     $('dictModal').setAttribute('aria-hidden', 'true');
