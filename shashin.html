@@ -408,6 +408,27 @@ body.selOn #photos .scroll{padding-bottom:calc(var(--safe-b) + 290px)}
   .tcards{grid-template-columns:repeat(auto-fill,minmax(440px,1fr))}
   #selBar{left:50%;transform:translateX(-50%);width:560px;bottom:16px;border-radius:16px}
 }
+/* 写真の棚（年度 → 種類 → 物件 → 回） */
+#recentChips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px}
+#recentChips:empty{display:none}
+#recentChips span{flex:0 0 auto;font-size:12px;color:var(--sub);align-self:center}
+#recentChips button{flex:0 0 auto;background:#fff;border:1px solid var(--line);border-radius:99px;padding:7px 12px;font-size:13px;font-weight:700;color:var(--main-d);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shelfCrumb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:2px 0 10px;font-size:14px}
+#shelfCrumb .cb{background:#eef3ee;color:var(--main);border-radius:99px;padding:7px 11px;font-weight:700}
+#shelfCrumb .cur{font-weight:800;padding:7px 4px}
+#shelfCrumb .gt{color:var(--sub)}
+#shelfCrumb .sp{flex:1}
+#shelfCrumb .up{background:var(--main);color:#fff;border-radius:10px;padding:7px 12px;font-weight:700}
+#shelfCrumb .rf{background:none;color:var(--main);font-weight:700;font-size:13px;padding:7px 4px}
+#shelfFind input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-bottom:8px}
+.shRow{display:flex;align-items:center;gap:10px}
+.shRow .ti{flex:1;min-width:0}
+.shRow .n{font-size:13px;color:var(--sub);white-space:nowrap}
+.shRow .n b{color:var(--text);font-size:16px}
+.shRow .ar{color:var(--sub);font-size:20px}
+.shRow.dim .t{color:var(--sub);font-weight:600}
+.shH{font-size:13px;color:var(--sub);margin:16px 4px 6px;font-weight:700}
+.shAct{display:flex;gap:8px;margin-top:12px}.shAct button{flex:1;margin:0}
 /* 番号つきの木（読み込み画面） */
 .ziSec{background:#fff;border-radius:14px;padding:4px 12px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .ziSec>summary{font-weight:800;font-size:16px;padding:10px 0;cursor:pointer;list-style:none}
@@ -479,11 +500,14 @@ body.selOn #photos .scroll{padding-bottom:calc(var(--safe-b) + 290px)}
 <section id="home" class="screen active">
   <header><a href="index.html" class="back" style="color:#fff;text-decoration:none;font-size:22px;padding:4px 8px">‹</a><h1>工事写真</h1><span id="syncChip" class="chip" style="background:rgba(255,255,255,.9)"></span><button id="btnSettings">名前</button></header>
   <div class="scroll" id="homeBody">
-    <button class="btn" id="btnPick" style="padding:20px;font-size:18px;margin:0 0 6px">📋 現場をえらぶ</button>
-    <div class="s" style="color:var(--sub);font-size:12px;text-align:center;margin-bottom:6px">日報と同じ 種類 → 委託 → 現場 の順にえらびます</div>
+    <div id="recentChips"></div>
+    <div id="shelfCrumb"></div>
+    <div id="shelfFind" style="display:none"><input id="shelfQ" autocomplete="off" autocorrect="off" name="x-shelf-q" placeholder="物件名でさがす"></div>
+    <div id="shelfList"></div>
+    <button class="btn sub" id="btnPick" style="margin:18px 0 6px;padding:12px;font-size:15px">📋 委託から選ぶ・一覧にない現場を足す</button>
     <button class="btn sub" id="btnRmtHome" style="margin:0 0 12px;padding:11px;font-size:15px">📡 iPadとつなぐ（QRを読む）</button>
-    <div class="group-h" style="display:flex;align-items:center">最近撮った現場（新しい順）<span style="flex:1"></span><button id="btnSync" style="background:none;color:var(--main);font-weight:700;font-size:13px">↻ 更新</button></div>
-    <div id="recentList"></div>
+    <button id="btnSync" style="display:none"></button>
+    <div id="recentList" style="display:none"></div>
     <div id="demoBox" style="margin-top:24px"></div>
   </div>
 </section>
@@ -1054,6 +1078,7 @@ let items = LS.get('shashin_items',[]);
 let boards = LS.get('shashin_boards',{});
 let tpls = LS.get('shashin_tpl',{});
 let infos = LS.get('shashin_infos',{});            // 案件の情報（委託は 委託名＋年度、そのほかは現場ごと）
+let tally = LS.get('shashin_tally',[]);           // 写真の棚の枚数（現場×年度×回）
 let lastAt = LS.get('shashin_last',{});           // 現場ごとの最後に撮った日時（みんなの分）              // 現場ごとの黒板の型
 let teamPhotos = [];
 let kais = LS.get('shashin_kais',[]);   // 回（指示・作業期間）：委託は委託ごと、そのほかは現場ごと。年度ごと
@@ -1131,7 +1156,7 @@ async function syncAll(silent){
     if(unsynced.length){ const js=await gasPost({mode:'saveItems',items:unsynced}); if(js.ok) unsynced.forEach(i=>i.synced=true); }
     const j=await gasGet({action:'data'});
     if(!j.ok) throw new Error(/unknown action/.test(j.error||'')?'共通GASの更新がまだです（数分で反映されます）':j.error);
-    sites=j.sites||[]; counts=j.counts||{}; lastAt=j.last||{};
+    sites=j.sites||[]; counts=j.counts||{}; lastAt=j.last||{}; if(Array.isArray(j.tally)){ tally=j.tally; LS.set('shashin_tally',tally); }
     if(Array.isArray(j.kais)){ const pend=LS.get('shashin_kai_pending',{}); kais=j.kais.concat(Object.values(pend).filter(k=>!j.kais.some(x=>x.id===k.id))); LS.set('shashin_kais',kais); } if(Array.isArray(j.admins)) LS.set('shashin_admins',j.admins);
     if(Array.isArray(j.boards)){ customBoards=j.boards.map(x=>({...x,custom:true})); LS.set('shashin_boards_custom',customBoards); rebuildTemplates(); }
     if(j.defaultBoard){ defaultBoard=j.defaultBoard; LS.set('shashin_default_board',defaultBoard); }
@@ -1212,25 +1237,8 @@ const fyLabel = y => `${y}年度（令和${y-2018}年度）`;
 const infoKey = (s,fy) => s.contract ? `C|${s.contract}|${fy}` : `S|${s.id}`;
 
 /* ホーム：写真を撮ったことのある現場だけを、新しい順に */
-function renderHome(){
-  const localLast={};
-  photosCache.forEach(p=>{ const t=new Date(p.takenAt); const v=`${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}`; if(!localLast[p.siteId]||localLast[p.siteId]<v) localLast[p.siteId]=v; });
-  const ids=[...new Set([...Object.keys(lastAt),...Object.keys(localLast)])];
-  const list=ids.map(id=>({ s:siteOf(id), t:[lastAt[id]||'',localLast[id]||''].sort().pop() })).filter(x=>x.s).sort((a,b)=>b.t.localeCompare(a.t));
-  const box=$('#recentList');
-  if(!list.length){
-    box.innerHTML=`<div class="empty" style="padding:30px 10px">${loadError?`現場の一覧を読み込めませんでした（${esc(loadError)}）。<br>電波のある所で「更新」を押してください。<br><br>`:''}まだ写真を撮った現場はありません。<br>上の「📋 現場をえらぶ」から始めてください。</div>`;
-    updateChip(); return;
-  }
-  box.innerHTML=list.map(({s,t})=>{
-    const pend=photosCache.filter(p=>p.siteId===s.id&&p.status!=='done').length;
-    const n=(counts[s.id]||0)+pend;
-    return `<div class="card tap recent" data-id="${esc(s.id)}">
-      <div class="s" style="margin:0 0 2px">${esc(s.kind||'')}${s.contract?'　'+esc(s.contract):''}</div>
-      <div class="t">${isPublicKoji(s)?'<span class="badge k-public_koji">公共工事</span>':''}${esc(s.name)}</div>
-      <div class="when">最後の撮影 ${esc(t.slice(0,16))} ・ 写真 ${n}枚${pend?` ・ <b style="color:var(--pend)">送信待ち${pend}</b>`:''}</div>
-    </div>`; }).join('');
-  box.querySelectorAll('.card').forEach(c=>c.onclick=()=>chooseSite(c.dataset.id,{from:'recent'}));
+function renderHome(){   // ホーム：写真の棚（年度 → 種類 → 物件 → 回）。端末の控えですぐ出し、更新はあとから
+  if(typeof renderShelf==='function') renderShelf();
   updateChip();
 }
 $('#btnSync').onclick=()=>{ syncAll(false); processQueue(); };
@@ -4643,6 +4651,103 @@ function zCamLocTap(e){
   let best=null, bd=24; zTreesOf(it.parkRec).forEach(o=>{ const p=itemPx(o), d=Math.hypot((p.x-ip.x)*k+W/2-tx,(p.y-ip.y)*k+W/2-ty); if(d<bd){ bd=d; best=o; } });
   if(!best) return false; if(best.id!==it.id) zSwitchTree(best); else { c.classList.remove('big'); drawCamLoc(); } return true;
 }
+
+
+/* =========================================================
+   写真の棚（ホーム）：年度 → 種類（公共・マンション…）→ 物件 → 回（季節・指示）
+   ・端末の控え（現場・回・枚数）で、開いた瞬間に出す。最新にするのはうしろで
+   ・写真の中身（サムネイル・みんなの写真）は、回をえらんで開いたときにだけ読む
+   ・どこまで進んだかは覚えておき、次に開いたときもそこから
+   ========================================================= */
+const SH=Object.assign({ lv:'fy', fy:fyOf(), kind:'', site:'' }, LS.get('shashin_shelf',{}));
+function shSave(){ LS.set('shashin_shelf',{lv:SH.lv,fy:SH.fy,kind:SH.kind,site:SH.site}); }
+function shStamp(t){ const d=new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function shRows(){   // みんなの枚数（共通GAS）＋この端末のまだ送っていない写真
+  const out=(tally||[]).map(t=>({ s:String(t.s), fy:Number(t.fy), k:String(t.k||''), n:Number(t.n)||0, t:String(t.t||'') }));
+  photosCache.filter(p=>p.status!=='done'&&!p.state).forEach(p=>{ const fy=photoFy(p), k=p.kai||'', sid=String(p.siteId);
+    let o=out.find(x=>x.s===sid&&x.fy===fy&&x.k===k); if(!o){ o={s:sid,fy,k,n:0,t:''}; out.push(o); } o.n++; const ts=shStamp(p.takenAt); if(ts>o.t) o.t=ts; });
+  return out;
+}
+const shSum=(L,f)=>L.filter(f).reduce((a,x)=>a+x.n,0);
+const shLast=(L,f)=>L.filter(f).reduce((a,x)=>x.t>a?x.t:a,'');
+const shScope=s=>s.contract?'C|'+s.contract:'S|'+s.id;
+function renderShelf(){
+  const crumb=$('#shelfCrumb'), list=$('#shelfList'); if(!crumb||!list) return;
+  const R=shRows(), now=fyOf(), sq=$('#shelfQ');
+  // 最近撮った物件（すぐ撮りに入る）
+  const rec=[...new Set(R.slice().sort((a,b)=>b.t.localeCompare(a.t)).map(x=>x.s))].map(siteOf).filter(Boolean).slice(0,5);
+  $('#recentChips').innerHTML=rec.length?'<span>最近：</span>'+rec.map(s=>`<button data-id="${esc(s.id)}">${esc(s.name)}</button>`).join(''):'';
+  $('#recentChips').querySelectorAll('button').forEach(b=>b.onclick=()=>chooseSite(b.dataset.id,{from:'recent'}));
+  if(!sites.length){ crumb.innerHTML=''; $('#shelfFind').style.display='none';
+    list.innerHTML=`<div class="empty" style="padding:30px 10px">${loadError?`現場の一覧を読み込めませんでした（${esc(loadError)}）。<br>電波のある所で、もう一度開いてください。<br><br><button class="btn sub" id="shRetry" style="max-width:240px;margin:0 auto">↻ もう一度読む</button>`:'現場の一覧を読み込んでいます…'}</div>`;
+    const rt=$('#shRetry'); if(rt) rt.onclick=()=>{ syncAll(false); }; return; }
+  if(SH.lv==='site'&&!siteOf(SH.site)) SH.lv='kind';
+  // パンくず
+  const seg=[]; seg.push(SH.lv==='fy'?`<span class="cur">年度をえらぶ</span>`:`<button class="cb" data-lv="fy">${SH.fy}年度</button>`);
+  if(SH.lv!=='fy') seg.push(SH.lv==='kind'?`<span class="cur">種類をえらぶ</span>`:`<button class="cb" data-lv="kind">${esc(SH.kind)}</button>`);
+  if(SH.lv==='site'){ const s=siteOf(SH.site); seg.push(`<span class="cur">${esc(s?s.name:'')}</span>`); }
+  else if(SH.lv==='list') seg.push(`<span class="cur">物件をえらぶ</span>`);
+  crumb.innerHTML=(SH.lv!=='fy'?`<button class="up" id="shUp">‹ もどる</button>`:'')+seg.join('<span class="gt">▸</span>')+`<span class="sp"></span><button class="rf" id="shSync">↻ 更新</button>`;
+  crumb.querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>{ SH.lv=b.dataset.lv; shSave(); renderShelf(); });   // 年度を押す→年度をえらぶ、種類を押す→種類をえらぶ
+  const up=$('#shUp'); if(up) up.onclick=()=>{ SH.lv=SH.lv==='site'?'list':SH.lv==='list'?'kind':'fy'; shSave(); renderShelf(); };
+  $('#shSync').onclick=()=>{ syncAll(false); processQueue(); };
+  $('#shelfFind').style.display=SH.lv==='list'?'':'none'; if(SH.lv!=='list'&&sq) sq.value='';
+  const row=(attrs,title,sub,right,dim)=>`<div class="card tap shRow${dim?' dim':''}" ${attrs}><div class="ti"><div class="t">${title}</div>${sub?`<div class="s">${sub}</div>`:''}</div><div class="n">${right}</div><div class="ar">›</div></div>`;
+  const cnt=n=>n?`<b>${n.toLocaleString()}</b> 枚`:'写真なし';
+  if(SH.lv==='fy'){
+    const ys=[...new Set([now,...R.map(x=>x.fy).filter(Boolean)])].sort((a,b)=>b-a);
+    list.innerHTML=ys.map(y=>{ const n=shSum(R,x=>x.fy===y), ns=new Set(R.filter(x=>x.fy===y).map(x=>x.s)).size;
+      return row(`data-fy="${y}"`,`${fyLabel(y)}${y===now?'　<span class="chip">今年度</span>':''}`,ns?`物件 ${ns}件`:'',cnt(n)); }).join('');
+    list.querySelectorAll('[data-fy]').forEach(el=>el.onclick=()=>{ SH.fy=Number(el.dataset.fy); SH.lv='kind'; shSave(); renderShelf(); });
+    return;
+  }
+  const inFy=R.filter(x=>x.fy===SH.fy);
+  if(SH.lv==='kind'){
+    const kinds=[...new Set([...KIND_ORDER,...sites.map(s=>s.kind).filter(Boolean)])];
+    const L=kinds.map(k=>{ const ids=new Set(sites.filter(s=>s.kind===k).map(s=>String(s.id))), n=shSum(inFy,x=>ids.has(x.s)), nsP=new Set(inFy.filter(x=>ids.has(x.s)).map(x=>x.s)).size; return {k,n,nsP,ns:ids.size}; })
+      .filter(o=>SH.fy===now?o.ns>0:o.n>0);
+    list.innerHTML=L.length?L.map(o=>row(`data-k="${esc(o.k)}"`,esc(o.k),SH.fy===now?`物件 ${o.ns}件${o.nsP?`（写真あり ${o.nsP}件）`:''}`:`写真のある物件 ${o.nsP}件`,cnt(o.n),!o.n)).join(''):'<div class="empty">この年度の写真はありません</div>';
+    list.querySelectorAll('[data-k]').forEach(el=>el.onclick=()=>{ SH.kind=el.dataset.k; SH.lv='list'; shSave(); renderShelf(); });
+    return;
+  }
+  if(SH.lv==='list'){
+    const q=zNorm(sq?sq.value:'').replace(/\s/g,'');
+    let L=sites.filter(s=>s.kind===SH.kind).map(s=>({ s, n:shSum(inFy,x=>x.s===String(s.id)), t:shLast(inFy,x=>x.s===String(s.id)) }))
+      .filter(o=>SH.fy===now||o.n>0)
+      .filter(o=>!q||zNorm(o.s.name+(o.s.aliases||'')+(o.s.contract||'')).replace(/\s/g,'').includes(q));
+    L.sort((a,b)=>(b.n?1:0)-(a.n?1:0)||b.t.localeCompare(a.t)||COLL.compare(a.s.name,b.s.name));
+    const one=o=>row(`data-s="${esc(o.s.id)}"`,`${isPublicKoji(o.s)?'<span class="badge k-public_koji">公共工事</span>':''}${esc(o.s.name)}${o.s.state==='仮登録'?' <span style="font-size:11px;color:var(--sub)">（仮登録）</span>':''}`,o.t?`最後の撮影 ${esc(o.t.slice(0,10))}`:'',cnt(o.n),!o.n);
+    const useC=L.some(o=>o.s.contract);
+    if(!L.length) list.innerHTML='<div class="empty">見つかりません</div>';
+    else if(useC){ const G={}; L.forEach(o=>(G[o.s.contract||'（委託なし）']=G[o.s.contract||'（委託なし）']||[]).push(o));
+      list.innerHTML=Object.keys(G).sort((a,b)=>shSum(inFy,x=>G[b].some(o=>String(o.s.id)===x.s))-shSum(inFy,x=>G[a].some(o=>String(o.s.id)===x.s))||COLL.compare(a,b)).map(c=>`<div class="shH">${esc(c)}</div>`+G[c].map(one).join('')).join(''); }
+    else list.innerHTML=L.map(one).join('');
+    list.querySelectorAll('[data-s]').forEach(el=>el.onclick=()=>{ SH.site=el.dataset.s; SH.lv='site'; shSave(); renderShelf(); });
+    return;
+  }
+  // 物件 → 回（季節・指示）
+  const s=siteOf(SH.site), sid=String(s.id), ks=kais.filter(k=>k.scope===shScope(s)&&Number(k.fy)===SH.fy&&k.state!=='削除').sort((a,b)=>String(a.start).localeCompare(String(b.start))||COLL.compare(a.name,b.name));
+  const mine=inFy.filter(x=>x.s===sid), loose=shSum(mine,x=>!x.k||!ks.some(k=>k.id===x.k));
+  let h=ks.slice().reverse().map(k=>{ const n=shSum(mine,x=>x.k===k.id), t=shLast(mine,x=>x.k===k.id);
+    return row(`data-kai="${esc(k.id)}"`,esc(k.name),[k.start&&!/〜$/.test(k.name)?Number(String(k.start).slice(5,7))+'/'+Number(String(k.start).slice(8,10))+'〜':'', t?'最後の撮影 '+t.slice(0,10):''].filter(Boolean).join('　'),cnt(n),!n); }).join('');
+  if(loose||!ks.length) h+=row(`data-kai=""`,ks.length?'回に分けていない写真':`${SH.fy}年度の写真`,ks.length?'':'季節・指示ごとに分けるときは「＋ 新しい回」',cnt(loose),!loose);
+  if(SH.fy===now) h+=`<div class="shAct"><button class="btn" id="shShoot">📷 この物件で撮る</button><button class="btn sub" id="shNewKai">＋ 新しい回</button></div>`;
+  list.innerHTML=`<div class="s" style="color:var(--sub);font-size:12px;margin:0 4px 8px">${esc(s.kind)}${s.contract?'　'+esc(s.contract):''}　回＝季節・指示・作業期間のまとまり</div>`+h;
+  list.querySelectorAll('[data-kai]').forEach(el=>el.onclick=()=>shelfOpen(s.id,SH.fy,el.dataset.kai));
+  const sh=$('#shShoot'); if(sh) sh.onclick=()=>chooseSite(s.id,{from:'recent',fy:SH.fy});
+  const nk=$('#shNewKai'); if(nk) nk.onclick=()=>{ if(!shelfOpen(s.id,SH.fy,null)) return; if(askNewKai()) afterKaiChange(); };
+}
+$('#shelfQ').oninput=()=>renderShelf();
+/* 回をえらんで開く：ここではじめて写真を読む */
+function shelfOpen(id,fy,kai){
+  const s=siteOf(id); if(!s) return false; const key=infoKey(s,fy);
+  if(s.contract&&!infos[key]){ openInfo(s,key,{fy,from:'home'}); toast(`${s.contract} の ${fy}年度の情報を、先に一度だけ入れてください`,3000); return false; }
+  openAlbum(id,key,{camera:false,noKaiCheck:true});
+  if(!s.contract) cur.fy=fy;   // マンション・民間は、えらんだ年度の写真を出す
+  if(kai!=null) setCurKai(kai);
+  afterKaiChange(); switchTab('photos'); return true;
+}
+renderShelf();
 
 /* ---- 進み具合（アルバムの上の帯） ---- */
 function renderProgBar(){

@@ -1799,12 +1799,17 @@ function shashinGet_(a, p) {
   if (a === 'msStatus') return msStatus_();
   if (a === 'msLogin') { if (!isAdmin_(p.by)) return { ok: false, error: '設定は' + admins_().join('・') + 'だけができます' }; return msLoginUrl_(); }
   if (a === 'data') {
-    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {};
+    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {}, tally = {};
     photos.forEach(function (r) {
       if (r.state) return;   // 削除・差し替え済みは数えない
       counts[r.siteId] = (counts[r.siteId] || 0) + 1;
       var t = String(r.at || ''); if (t && (!last[r.siteId] || last[r.siteId] < t)) last[r.siteId] = t;
       if (r.itemId) shot.push({ itemId: r.itemId, stage: r.stage });
+      // 写真の棚（年度 → 種類 → 物件 → 回）の枚数：現場×年度×回
+      var ta = String(r.takenAt || r.at || ''); if (/T/.test(ta)) { var d = new Date(ta); if (!isNaN(d)) ta = Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm'); }
+      var y = Number(ta.slice(0, 4)), m = Number(ta.slice(5, 7)), fy = y ? (m >= 4 ? y : y - 1) : '';
+      var key = r.siteId + '|' + fy + '|' + (r.kai || ''), o = tally[key] || (tally[key] = { s: String(r.siteId), fy: fy, k: String(r.kai || ''), n: 0, t: '' });
+      o.n++; if (ta > o.t) o.t = ta;
     });
     return { ok: true,
       sites: siteList_().filter(function (s) { return s.state !== '終了'; }).map(function (s) {
@@ -1814,7 +1819,7 @@ function shashinGet_(a, p) {
       boards: rows_('shashinBoards').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: r.boardId, name: r.name, rows: shashinJson_(r.rows, []), by: r.by }; }),
       defaultBoard: prop_('SHASHIN_DEFAULT_BOARD', 'std'),
       kais: rows_('shashinKai').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: String(r.kaiId), scope: r.scope, fy: Number(r.fy) || '', name: String(r.name || ''), order: String(r.order || '').replace(/^'/, ''), start: String(r.start || '').replace(/^'/, ''), rec: r.rec || '' }; }),
-      shot: shot, counts: counts, last: last, admins: admins_() };
+      shot: shot, counts: counts, last: last, tally: Object.keys(tally).map(function (k) { return tally[k]; }), admins: admins_() };
   }
   if (a === 'photoData') return shashinPhotoData_(p.fileId);
   if (a === 'zumen') return shashinZumenGet_(p.id);
