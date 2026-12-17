@@ -88,6 +88,10 @@ textarea{min-height:76px;resize:vertical}
 .modal-box{max-width:640px;margin:0 auto;background:var(--card);border-radius:12px;padding:16px;position:relative}
 .modal-photos{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .modal-photos img{width:100%;height:160px;object-fit:cover;border-radius:8px;background:#ECEAE2}
+.ref-fig{margin:0;position:relative}
+.ref-fig figcaption{position:absolute;left:6px;bottom:6px;font-size:11px;padding:2px 7px;border-radius:999px;color:#fff}
+.ref-jp{background:rgba(46,94,56,.85)}
+.ref-ext{background:rgba(150,90,20,.9)}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#22231F;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:60;display:none;align-items:center;gap:10px;max-width:92vw;box-shadow:0 4px 12px rgba(0,0,0,.25)}
 .toast.show{display:flex}
 .toast-undo{background:var(--tape);color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:13px;font-weight:700;cursor:pointer}
@@ -295,7 +299,7 @@ textarea{min-height:76px;resize:vertical}
       <input type="text" id="dictSearch" placeholder="名前・樹種・ヒダや管孔の特徴で探す（例：サクラ、管孔、ツバ、青変）">
       <div class="chips" id="dictFilterChips" style="margin-top:8px"></div>
       <div class="small" style="margin-top:8px">
-        タップすると「子実体・傘・傘の裏（ヒダ／管孔）・柄・発生・対応目安」の詳細と参照写真を表示します。
+        タップすると「子実体・傘・傘の裏（ヒダ／管孔）・柄・発生・対応目安」の詳細と参照写真を表示します。参照写真は国内で撮られた確認済みの記録を優先し、国内にないときだけ海外の写真を「海外の写真」と表示して出します。
       </div>
     </div>
     <div class="card" id="dictListCard"></div>
@@ -557,7 +561,7 @@ const K_RECORDS = 'kinoko_records_v1';
 const K_TRASH = 'kinoko_trash_v1';
 const K_DRAFT = 'kinoko_draft_v2';
 const K_FOLDS = 'kinoko_folds_v2';
-const K_IMG_CACHE = 'kinoko_inat_cache_v1';
+const K_IMG_CACHE = 'kinoko_inat_cache_v2';   // v2：国内の写真を優先（前の海外中心の写真は読み直す）
 const K_MASTERS = 'kinoko_masters_cache_v1';
 
 function emptyClues() {
@@ -938,29 +942,45 @@ function renderPhotoSlots() {
   });
 }
 
-// ==================== ネットから信頼できる画像を取得（研究グレード・再利用可） ====================
+// ==================== ネットから信頼できる画像を取得（研究グレード・再利用可・国内を優先） ====================
+// iNaturalist（市民と専門家が同定を確かめ合う記録の集まり）から、2人以上の同定が一致した「研究グレード」の写真だけを使う。
+// まず日本国内（place_id=6737）で撮られた記録を探し、足りないときだけ海外の記録で補って「海外の写真」と表示する。
+// 海外の記録は、同じ学名でも日本のものと別種のことがあり、見た目も違うことがあるため。
+const INAT_JAPAN = 6737;
+async function inatPhotos(sciName, placeId, need) {
+  const q = 'https://api.inaturalist.org/v1/observations?taxon_name=' + encodeURIComponent(sciName) +
+    '&quality_grade=research&captive=false&photo_license=cc0,cc-by,cc-by-sa,cc-by-nc,cc-by-nc-sa&per_page=8&order_by=votes' +
+    (placeId ? '&place_id=' + placeId : '');
+  const res = await fetchWithTimeout(q, {}, 12000);
+  const data = await res.json();
+  const list = [];
+  if (data && Array.isArray(data.results)) {
+    for (const obs of data.results) {
+      if (!obs.photos || !obs.photos.length) continue;
+      const ph = obs.photos[0];
+      if (!ph.url) continue;
+      list.push({
+        url: ph.url.replace('square', 'medium'),
+        credit: ph.attribution || 'iNaturalist（研究確認済）',
+        link: obs.uri || ('https://www.inaturalist.org/observations/' + obs.id),
+        jp: !!placeId
+      });
+      if (list.length >= need) break;
+    }
+  }
+  return list;
+}
 async function fetchTrustedPhotos(sciName) {
   if (!sciName) return [];
   if (state.imgCache[sciName] && Array.isArray(state.imgCache[sciName])) {
     return state.imgCache[sciName];
   }
   try {
-    const q = 'https://api.inaturalist.org/v1/observations?taxon_name=' + encodeURIComponent(sciName) +
-      '&quality_grade=research&photo_license=cc0,cc-by,cc-by-sa&per_page=4&order_by=votes';
-    const res = await fetchWithTimeout(q, {}, 12000);
-    const data = await res.json();
-    const list = [];
-    if (data && Array.isArray(data.results)) {
-      for (const obs of data.results) {
-        if (!obs.photos || !obs.photos.length) continue;
-        const ph = obs.photos[0];
-        if (!ph.url) continue;
-        list.push({
-          url: ph.url.replace('square', 'medium'),
-          credit: ph.attribution || 'iNaturalist（研究確認済）'
-        });
-        if (list.length >= 2) break;
-      }
+    let list = await inatPhotos(sciName, INAT_JAPAN, 2);
+    if (list.length < 2) {
+      const seen = new Set(list.map((x) => x.link));
+      const more = await inatPhotos(sciName, 0, 4);
+      more.filter((x) => !seen.has(x.link)).slice(0, 2 - list.length).forEach((x) => list.push(x));
     }
     if (list.length) {
       state.imgCache[sciName] = list;
@@ -1296,8 +1316,12 @@ function openDictModal(id) {
   fetchTrustedPhotos(m.sci).then((imgs) => {
     if (!state.modalItem || state.modalItem.id !== m.id) return;
     if (imgs.length) {
-      $('modalPhotoBox').innerHTML = imgs.map((im) => '<img src="' + esc(im.url) + '" alt="' + esc(m.name) + '">').join('');
-      $('modalCredit').textContent = '参照写真出典：' + imgs.map((im) => im.credit).join(' ／ ');
+      $('modalPhotoBox').innerHTML = imgs.map((im) =>
+        '<figure class="ref-fig"><img src="' + esc(im.url) + '" alt="' + esc(m.name) + '">' +
+        '<figcaption class="' + (im.jp ? 'ref-jp' : 'ref-ext') + '">' + (im.jp ? '国内の写真' : '海外の写真') + '</figcaption></figure>').join('');
+      $('modalCredit').innerHTML = '参照写真：iNaturalist の研究グレード（2人以上の同定が一致した記録）' +
+        (imgs.some((im) => !im.jp) ? '。海外の写真は日本のものと見た目が違うことがあるので、参考程度に見てください' : '') +
+        '<br>出典：' + imgs.map((im) => esc(im.credit) + (im.link ? '（<a href="' + esc(im.link) + '" target="_blank" rel="noopener">元の記録</a>）' : '')).join(' ／ ');
     } else {
       $('modalPhotoBox').innerHTML = '<div class="photo-slot">写真を取得できませんでした（電波があるときに再表示できます）</div>';
       $('modalCredit').textContent = '';
