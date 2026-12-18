@@ -35,7 +35,7 @@ const CODE_MIN = { qr: 10, temp: 60 * 24 };
 
 const SHEETS = {
   staff:    ['id', 'name', 'disp', 'freeeNo', 'setting', 'pay', 'role', 'punch', 'join', 'active', 'birth'],   // birth：生年月日（親方・事務担当と本人だけに見せる）
-  days:     ['key', 'staffId', 'date', 'kind', 'half', 'pay', 'leaveBy', 'in', 'out', 'brk', 'site', 'src', 'by', 'lag', 'bio', 'gps', 'lat', 'lng', 'acc', 'checked', 'updatedAt', 'dist', 'away', 'direct', 'outSite', 'outDist'],
+  days:     ['key', 'staffId', 'date', 'kind', 'half', 'pay', 'leaveBy', 'in', 'out', 'brk', 'site', 'src', 'by', 'lag', 'bio', 'gps', 'lat', 'lng', 'acc', 'checked', 'updatedAt', 'dist', 'away', 'direct', 'outSite', 'outDist', 'outFar'],
   punches:  ['receivedAt', 'staffId', 'type', 'pressedAt', 'date', 'time', 'lat', 'lng', 'acc', 'site', 'clientId', 'bio', 'device'],
   history:  ['at', 'by', 'staffId', 'date', 'field', 'before', 'after', 'reason'],
   calendar: ['date', 'off'],
@@ -151,6 +151,7 @@ const API = {
     const days = dataTable_('days').rows
       .filter(r => r.date >= from && r.date <= to && (!ids || ids.includes(r.staffId)) && hasContent_(r))
       .map(dayPublic_);
+    attachTrace_(days, from, to);
     const fys = fysBetween_(from, to);
     const cal = {};
     fys.forEach(fy => { cal[fy] = { off: calendarOff_(fy), exists: calendarExists_(fy) }; });
@@ -215,17 +216,23 @@ const API = {
     }
     const time = fmt_(pressed, 'HH:mm');
     let date = fmt_(pressed, 'yyyy-MM-dd');
+    let crossFix = false;
     if (type === 'out') {
       const today = findDay_(me.id, date);
       if (!(today && today.in && !today.out)) {
         const yday = addDays_(date, -1), y = findDay_(me.id, yday);
         // 夜勤：昨日の出勤から24時間以内なら昨日の分の退勤。昨日に「出勤より前の時刻の退勤」が先に入っている（前の夜勤の退勤が紛れた）ときも、こちらで上書きする
         const yCross = y && y.in && y.out && String(y.out) < String(y.in);
-        if (y && y.in && (!y.out || yCross) && minutesBetween_(yday, y.in, date, time) <= 24 * 60) date = yday;
+        if (y && y.in && (!y.out || yCross) && minutesBetween_(yday, y.in, date, time) <= 24 * 60) { date = yday; crossFix = !!yCross; }
       }
     }
     if (isClosedDate_(date)) throw err_(periodLabel_(date) + 'は締め済みです。担当に連絡してください', 'closed');
     const lag = Math.max(0, Math.round((now.getTime() - pressed.getTime()) / 60000));
+    // もう押してある出勤・退勤は、打刻で上書きしない（直すときは理由を入れて「時刻を入力・修正する」から）
+    const cur = findDay_(me.id, date) || {};
+    if (type === 'in' && cur.in) throw err_('今日の出勤はもう ' + cur.in + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
+    if (type === 'out' && cur.out && !crossFix) throw err_('今日の退勤はもう ' + cur.out + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
+    const inPos = type === 'out' ? punchTrace_(me.id, date, pt).inPos : null;
     pt.append({
       receivedAt: iso_(now), staffId: me.id, type, pressedAt: iso_(pressed), date, time,
       lat: b.lat || '', lng: b.lng || '', acc: b.acc || '', site: b.site || '', clientId, bio: b.bio || '', device: String(b.device || '').slice(0, 80),
@@ -252,6 +259,7 @@ const API = {
       if (!upd.site) upd.site = b.site || '';
       else upd.outSite = b.site && b.site !== upd.site ? b.site : (old.outSite || '');
       upd.outDist = officeCheck_(b.lat, b.lng, b.acc).dist;
+      upd.outFar = outFar_(b.lat, b.lng, b.acc, inPos);
     }
     let wasRest = false;
     if (upd.kind === '休み' && !upd.half) { upd.kind = '出勤'; upd.pay = ''; upd.leaveBy = ''; wasRest = true; }
@@ -260,7 +268,8 @@ const API = {
       addHistory_(me.disp, me.id, date, '区分', restLabel_(me, old), '出勤', '休みの日に打刻');
       try { syncRestEvents_(me, date); } catch (x) { /* カレンダーは後で直せる */ }
     }
-    return { day: dayPublic_(saved), lag };
+    const pub = dayPublic_(saved); attachTrace_([pub], date, date);
+    return { day: pub, lag };
   }),
 
   /** あとから入力・修正・代理入力 */
@@ -283,6 +292,18 @@ const API = {
     if (['出勤', '休日出勤', '雨天中止（半日）'].includes(kind) && !inT) throw err_('出勤の時刻を入れてください');
     const brk = Math.max(0, Math.min(600, Number(b.brk) || 0));
     const old = findDay_(st.id, date) || {};
+    if (date === today_()) {
+      const nowT = fmt_(new Date(), 'HH:mm');
+      if (inT && inT > nowT) throw err_('まだ来ていない時刻（出勤 ' + inT + '）は入れられません');
+      if (outT && outT > nowT && !(inT && outT < inT)) throw err_('まだ来ていない時刻（退勤 ' + outT + '）は入れられません');
+    }
+    // スタッフが自分で直すときは、打刻した時刻より長くはできない（出勤を早く・退勤を遅くは担当が理由を入れて直す）
+    if (!admin) {
+      const tr = punchTrace_(st.id, date);
+      const later = (a, b2) => toMinTc_(a) > toMinTc_(b2);
+      if (tr.out && outT && outT !== tr.out && !(inT && outT < inT) && !(tr.out < (old.in || inT)) && later(outT, tr.out)) throw err_('退勤は、打刻した時刻（' + tr.out + '）より遅くはできません。遅くまで働いていたときは担当に伝えてください');
+      if (tr.in && inT && later(tr.in, inT)) throw err_('出勤は、打刻した時刻（' + tr.in + '）より早くはできません。早く来ていたときは担当に伝えてください');
+    }
     const nv = { kind, in: inT, out: outT, brk: String(brk), site: String(b.site || '') };
     const labels = { kind: '区分', in: '出勤', out: '退勤', brk: '休憩（分）', site: '現場' };
     if (b.outSite !== undefined) { const os = String(b.outSite || '').trim(); nv.outSite = os === nv.site ? '' : os; labels.outSite = '退勤の現場'; }
@@ -299,7 +320,8 @@ const API = {
     const saved = saveDay_(upd);
     let calWarning = '';
     if (old.kind === '休み' || kind === '休み') { try { syncRestEvents_(st, date); } catch (x) { calWarning = '出勤調整カレンダーを直せませんでした：' + x.message; } }
-    return { day: dayPublic_(saved), calWarning };
+    const pub = dayPublic_(saved); attachTrace_([pub], date, date);
+    return { day: pub, calWarning };
   }),
 
   /** 休みの登録・取り消し（mode: all / am / pm / cancel） */
@@ -648,6 +670,48 @@ function saveDay_(v) {
   return t.rows.find(x => x.key === key);
 }
 function hasContent_(r) { return !!(r.kind || r.in || r.out || String(r.checked).toUpperCase() === 'TRUE'); }
+/** その日の打刻ボタンの時刻（最後に押した時刻）と、出勤を押した場所 */
+function punchTrace_(staffId, date, pt) {
+  const out = { in: '', out: '', inPos: null };
+  (pt || dataTable_('punches')).rows.forEach(r => {
+    if (r.staffId !== staffId || r.date !== date) return;
+    if (r.type === 'in') { out.in = String(r.time); if (r.lat && r.lng) out.inPos = { lat: Number(r.lat), lng: Number(r.lng), acc: Number(r.acc) || 0 }; }
+    if (r.type === 'out') out.out = String(r.time);
+  });
+  return out;
+}
+/** 出勤した場所からも事務所からも離れた所で退勤を押したときの距離（m）。近い・わからないときは '' */
+function outFar_(lat, lng, acc, inPos) {
+  lat = Number(lat); lng = Number(lng); acc = Number(acc) || 0;
+  if (!lat || !lng || acc > 1000) return '';
+  const st = settings_();
+  const dOf = distM_(lat, lng, Number(st.officeLat), Number(st.officeLng));
+  if (dOf <= officeLimit_(st, acc)) return '';
+  if (!inPos) return '';   // 出勤した場所がわからないとき（直帰かもしれない）は決めない
+  const dIn = distM_(lat, lng, inPos.lat, inPos.lng);
+  if (dIn <= 500 + Math.min(acc, 100) + Math.min(inPos.acc || 0, 100)) return '';
+  return String(Math.round(Math.min(dOf, dIn)));
+}
+function toMinTc_(t) { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; }
+/** 一覧の日に、打刻した時刻（pIn・pOut）と、あとから入れた時刻の記録（inEnt・outEnt：いつ・だれが・理由）を付ける */
+function attachTrace_(days, from, to) {
+  if (!days.length) return days;
+  const key = (id, d) => id + '|' + d, map = {};
+  days.forEach(d => { map[key(d.staffId, d.date)] = d; d.pIn = ''; d.pOut = ''; d.inEnt = ''; d.outEnt = ''; });
+  dataTable_('punches').rows.forEach(r => {
+    if (r.date < from || r.date > to) return;
+    const d = map[key(r.staffId, r.date)]; if (!d) return;
+    if (r.type === 'in') d.pIn = String(r.time); else if (r.type === 'out') d.pOut = String(r.time);
+  });
+  dataTable_('history').rows.forEach(h => {
+    if (h.date < from || h.date > to || String(h.reason || '') === 'スマホ打刻') return;
+    const d = map[key(h.staffId, h.date)]; if (!d) return;
+    const v = String(h.at || '').slice(5, 16).replace('-', '/') + '　' + (h.by || '') + '・' + (h.reason || '');
+    if (h.field === '出勤') d.inEnt = v;
+    if (h.field === '退勤') d.outEnt = v;
+  });
+  return days;
+}
 function dayPublic_(r) {
   const o = {};
   SHEETS.days.forEach(h => { if (h !== 'key' && h !== 'lat' && h !== 'lng' && h !== 'acc') o[h] = r[h] === undefined ? '' : r[h]; });

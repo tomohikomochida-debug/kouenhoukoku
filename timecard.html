@@ -270,6 +270,8 @@
     .pr-att td.r{text-align:right}
     .pr-head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:1mm}
   }
+  .trace .trow{display:grid;grid-template-columns:3em 1fr;gap:6px;align-items:start;padding:4px 0;border-top:1px solid var(--line)}
+  .trace .trow:first-of-type{border-top:0}.trace .tl{font-weight:700}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 </head>
@@ -490,6 +492,10 @@ function flags(id, s, d){
   if ((Number(d.lag)||0) >= 10) f.push({t:`送信遅れ ${d.lag}分`, lv:'warn'});
   if (d.in && d.src==='打刻' && !d.gps) f.push({t:'位置なし', lv:'warn'});
   if (d.bio==='unverified') f.push({t:'本人確認なし', lv:'warn'});
+  const later = (a, b) => toMin(a) > toMin(b);
+  if (d.pOut && d.out && d.out !== d.pOut && !crossed(d) && !(d.pOut < d.in) && later(d.out, d.pOut)) f.push({t:`退勤を打刻より遅く直した（打刻 ${d.pOut} → ${d.out}）`, lv:'danger', must:true});
+  if (d.pIn && d.in && d.in !== d.pIn && later(d.pIn, d.in)) f.push({t:`出勤を打刻より早く直した（打刻 ${d.pIn} → ${d.in}）`, lv:'danger', must:true});
+  if (d.out && d.outFar) f.push({t:`出勤した場所・事務所から離れて退勤（${distLabel(Number(d.outFar))}）`, lv:'warn'});
   if (d.in && d.away==='1') f.push({t:`事務所から離れて出勤（${d.dist ? distLabel(Number(d.dist)) : ''}${d.direct==='1' ? '・直行' : ''}）`, lv:'warn'});
   return f;
 }
@@ -637,6 +643,35 @@ async function confirmMe(){
 }
 
 /* ===================== 打刻 ===================== */
+/** 退勤を押した場所が、今日出勤した場所（この端末で押したとき）からも事務所からも離れていて、終業から30分以上たっているとき、その距離（m） */
+function outFarCheck(pos, date){
+  if (!pos || (Number(pos.acc) || 0) > 1000) return 0;
+  const endM = toMin(S.settings.end || '17:10'), nowM = toMin(nowHM().slice(0,5));
+  if (date === today() && nowM < endM + 30) return 0;
+  const st = S.settings;
+  const dOf = st.officeLat ? distM(pos.lat, pos.lng, Number(st.officeLat), Number(st.officeLng)) : Infinity;
+  if (dOf <= officeLimit(pos.acc)) return 0;
+  const ip = lsGet('tc_inpos', null);
+  if (!(ip && ip.date === date && ip.staffId === S.me.id)) return 0;   // 出勤した場所がわからない（直帰かもしれない）ときは聞かない
+  const dIn = distM(pos.lat, pos.lng, ip.lat, ip.lng);
+  if (dIn <= 500 + Math.min(Number(pos.acc) || 0, 100) + Math.min(Number(ip.acc) || 0, 100)) return 0;
+  return Math.round(Math.min(dOf, dIn));
+}
+function farSheet(){
+  const a = S.farAsk;
+  return `<div class="sheet"><div class="box" role="dialog" aria-label="出勤した場所から離れています">
+    <h3>出勤した場所・事務所から離れています（${distLabel(a.dist)}）</h3>
+    <div class="small">いま、ここで仕事が終わったところですか？</div>
+    <div class="small muted" style="margin-top:6px">退勤を押し忘れて、あとから別の場所で押すと、実際より遅い退勤になってしまいます。押し忘れたときは「押し忘れ」を選んで、仕事が終わった時刻を入れてください。</div>
+    <label class="f" style="margin-top:10px">退勤する現場<input id="farSite" list="siteList" value="${esc(a.site || '')}" placeholder="いまいる現場"></label>
+    <div class="err" id="farErr"></div>
+    <div class="leavebtns one" style="margin-top:10px">
+      <button class="lbtn" data-act="farForgot">押し忘れ<small>終わった時刻を入れる</small></button>
+      <button class="lbtn go" data-act="farNow">いま終わった<small>ここで退勤する</small></button>
+      <button class="lbtn ab" data-act="farCancel">やめる<small>記録しない</small></button>
+    </div>
+  </div></div>`;
+}
 function getPos(fresh){
   return new Promise(res => {
     if (!navigator.geolocation) return res(null);
@@ -685,6 +720,28 @@ async function doPunch(type){
     }
     S.awayAsk = null;
   }
+  // 退勤：出勤した場所からも事務所からも離れた所で、終業より遅く押したときは「いま終わったのか、押し忘れか」を聞く
+  if (type === 'out'){
+    const far = outFarCheck(pos, t.date);
+    if (far){
+      $('#toast').className = 'toast';
+      const ans = await new Promise(resolve => { S.farAsk = { dist: far, site: site || (old.outSite || old.site || ''), resolve }; render(); });
+      S.farAsk = null;
+      if (ans.act !== 'now'){
+        S.queue.splice(S.queue.indexOf(item), 1); lsSet(LS.queue, S.queue);
+        if (prevDay) S.days[k] = prevDay; else delete S.days[k];
+        if (ans.act === 'forgot'){
+          const d0 = prevDay || {};
+          S.edit = { key: k, form: { staffId: S.me.id, date: t.date, kind: d0.kind || '出勤', in: d0.in || '', out: '', brk: d0.brk === undefined || d0.brk === '' ? S.settings.break : d0.brk, site: d0.site || '', outSite: d0.outSite || '', reason: '打ち忘れ', memo: '' } };
+          S.edit.tp = { f: 'out' };
+          toast('仕事が終わった時刻を選んで、保存してください');
+        } else toast('退勤の記録をやめました');
+        render(); return;
+      }
+      if (ans.site){ item.site = ans.site; if (S.days[k] && S.days[k].site !== ans.site) S.days[k].outSite = ans.site; }
+    }
+  }
+  if (type === 'in' && pos) lsSet('tc_inpos', { date: t.date, staffId: S.me.id, lat: pos.lat, lng: pos.lng, acc: pos.acc });
   if (pos){ Object.assign(item, { lat: pos.lat, lng: pos.lng, acc: pos.acc }); if (S.days[k]) S.days[k].gps = true; }
   delete item.waiting; lsSet(LS.queue, S.queue);
   render();
@@ -705,7 +762,7 @@ async function flushQueue(fromPunch){
       putDay(r.day); drop(); sent++;
       if (fromPunch) toast(`${it.type==='in'?'出勤':'退勤'} ${jstParts(new Date(it.pressedAt)).time} を記録しました`);
     } catch(e){
-      if (e.code === 'closed' || e.code === 'invalid'){ drop(); toast(e.message, true); continue; }
+      if (e.code === 'closed' || e.code === 'invalid'){ drop(); toast(e.message, true); setTimeout(() => loadData(true), 300); continue; }
       if (e.network){ if (fromPunch) toast('電波がないので端末に保存しました。つながったら送ります'); }
       else toast('打刻は端末に保存してあります。あとで自動で送ります（' + e.message + '）', true);
       break;
@@ -732,7 +789,7 @@ function render(){
   document.body.classList.toggle('syncing', !!(S.busy && S.loaded));
   main.innerHTML = (S.busy && !S.loaded) ? '<div class="loading">読み込み中…</div>' : view();
   if (S.scrollMonth){ const el = document.getElementById('am-' + S.scrollMonth); S.scrollMonth = null; if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block:'start' }), 0); }
-  layer.innerHTML = (S.edit ? editSheet() : '') + (S.day ? daySheet() : '') + (S.menu ? menuSheet() : '') + (S.code ? codeSheet() : '') + (S.pinAsk ? pinAskSheet() : '') + (S.bioOffer ? bioOfferSheet() : '') + (S.awayAsk ? awaySheet() : '');
+  layer.innerHTML = (S.edit ? editSheet() : '') + (S.day ? daySheet() : '') + (S.menu ? menuSheet() : '') + (S.code ? codeSheet() : '') + (S.pinAsk ? pinAskSheet() : '') + (S.bioOffer ? bioOfferSheet() : '') + (S.awayAsk ? awaySheet() : '') + (S.farAsk ? farSheet() : '');
 }
 function tabList(){
   const t = [];
@@ -842,7 +899,7 @@ function punchView(){
       ${d.out ? `<span class="pill ok">退勤 ${outText(d)}</span>` : ''}
       ${q ? `<span class="pill warn">未送信 ${q}件</span>` : ''}
     </div>
-    ${S.confirm ? `<div class="banner warn"><span class="grow">もう${S.confirm==='in'?'出勤':'退勤'}を押しています。押した時刻で上書きしますか？</span><button class="btn" data-act="cancel">やめる</button><button class="btn primary" data-act="punchGo" data-arg="${S.confirm}">上書きする</button></div>` : ''}
+    ${S.confirm === 'in' || S.confirm === 'out' ? `<div class="banner warn"><span class="grow">今日の${S.confirm==='in'?'出勤':'退勤'}はもう ${esc(S.confirm==='in' ? d.in : outText(d))} で記録されています。押し直しはできません。まちがいのときは、理由を入れて直してください。</span><button class="btn" data-act="cancel">やめる</button><button class="btn primary" data-act="fixToday">理由を入れて直す</button></div>` : ''}
     ${wayHTML}
     <div class="punch">
       <button class="in" data-act="punch" data-arg="in">出勤<small>${d.in ? '出勤済み' : S.direct ? '現場直行で記録' : 'タップで記録'}</small></button>
@@ -946,7 +1003,11 @@ function listView(id, admin){
     else if (kind) txt = '';
     else txt = off ? (type==='法定休日' ? '休日' : '所定休日') : (s===td ? 'まだ打刻なし' : '—');
     const cls = wd(s)===0 ? 'sun' : wd(s)===6 ? 'sat' : '';
+    const tr = [];
+    if (d && d.in && d.in !== (d.pIn || '')) tr.push(d.pIn ? `出勤 打刻${d.pIn}→${d.in}` : `出勤${d.in}は入力`);
+    if (d && d.out && d.out !== (d.pOut || '')) tr.push(d.pOut ? `退勤 打刻${d.pOut}→${d.out}` : `退勤${d.out}は入力${d.outEnt ? '（' + d.outEnt.split('　')[0] + '）' : ''}`);
     const chips = [kind ? `<span class="pill">${esc(kind)}</span>` : '', d && d.in && siteText(d) ? `<span class="pill">${esc(siteText(d))}</span>` : '',
+      ...tr.map(x => `<span class="pill info">${esc(x)}</span>`),
       ...fl.map(f => `<span class="pill ${f.lv} ${d && d.checked && !f.must ? 'done':''}">${esc(f.t)}${d && d.checked && !f.must ? '・確認済み':''}</span>`)].join('');
     return `<button class="day ${off?'off':''}" data-act="day" data-arg="${esc(id)}|${s}" ${canEdit(id) && !isClosed(s) ? '' : 'disabled'}>
       <span class="d ${cls}">${dlabel(s)}</span><span class="t num">${txt}</span><span class="h num">${w ? hm(w) : ''}</span>${chips ? `<span class="chips">${chips}</span>` : ''}</button>`;
@@ -1377,6 +1438,19 @@ function officePanel(){
 }
 
 /* ---------- シート：日付 ---------- */
+/** 打刻した時刻と、あとから入れた時刻（いつ・だれが・理由）を並べて見せる */
+function traceHTML(d){
+  if (!d || !(d.in || d.out || d.pIn || d.pOut)) return '';
+  const row = (lab, rec, p, ent) => {
+    const pTxt = p ? `打刻 <b>${esc(p)}</b>` : '<span class="muted">打刻なし</span>';
+    const same = p && rec === p && !ent;
+    const recTxt = rec ? `記録 <b>${esc(rec)}</b>` : '<span class="muted">記録なし</span>';
+    const entTxt = ent ? `<div class="small muted">${p && rec !== p ? '直した' : '入力した'}のは ${esc(ent)}</div>` : '';
+    return `<div class="trow"><span class="tl">${lab}</span><span>${pTxt}${same ? '' : '　→　' + recTxt}${entTxt}</span></div>`;
+  };
+  return `<div class="nipbox trace"><div class="small"><b>打刻した時刻と記録</b></div>
+    ${row('出勤', d.in || '', d.pIn || '', d.inEnt || '')}${row('退勤', d.out ? outText(d) : '', d.pOut || '', d.outEnt || '')}</div>`;
+}
 function daySheet(){
   const [id, s] = S.day.split('|');
   if (isAdmin()) loadNippou();
@@ -1406,6 +1480,7 @@ function daySheet(){
   return `<div class="sheet" data-act="daybg"><div class="box" role="dialog" aria-label="${dlabel(s)}">
     <h3>${S.me.id !== id ? esc(st.name) + '　' : ''}${dlabel(s)}</h3>
     <div class="small">いまの記録：<b>${esc(now)}</b></div>
+    ${traceHTML(d)}
     ${cr && !rest ? `<div class="banner warn small"><span class="grow">出勤調整カレンダーに「${esc(cr.title)}」の予定があります。</span></div>` : ''}
     ${isOff(s) && !rest ? '<div class="small muted">会社の休みの日です。</div>' : `
     <div class="small muted">休み${s > td ? '（休みたい日）' : ''}</div>
@@ -1608,6 +1683,13 @@ document.addEventListener('click', async e => {
       const r = S.awayAsk && S.awayAsk.resolve; if (r) r({ act:'direct', site:v }); return;
     }
     case 'awayRetry': { const r = S.awayAsk && S.awayAsk.resolve; if (r) r({ act:'retry' }); return; }
+    case 'farNow': {
+      const v = ($('#farSite') && $('#farSite').value.trim()) || '';
+      if (!v){ const e = $('#farErr'); if (e) e.textContent = 'いまいる現場名を入れてください'; return; }
+      const r = S.farAsk && S.farAsk.resolve; if (r) r({ act:'now', site:v }); return;
+    }
+    case 'farForgot': { const r = S.farAsk && S.farAsk.resolve; if (r) r({ act:'forgot' }); return; }
+    case 'farCancel': { const r = S.farAsk && S.farAsk.resolve; if (r) r({ act:'cancel' }); return; }
     case 'awayCancel': { const r = S.awayAsk && S.awayAsk.resolve; if (r) r({ act:'cancel' }); return; }
     case 'bioLater': S.bioOffer = false; lsSet(LS.bioAsked, true); render(); return;
     case 'pinChange': S.pinChange = true; render(); return;
@@ -1637,6 +1719,7 @@ document.addEventListener('click', async e => {
       doPunch(arg); return;
     }
     case 'punchGo': doPunch(arg); return;
+    case 'fixToday': S.confirm = null; S.edit = { key: K(S.me.id, today()) }; render(); return;
     case 'setDirect': S.direct = arg === '1'; S.directDate = today(); render(); if (S.direct){ const f = $('#site'); if (f && !f.value.trim()) f.focus(); } return;
     case 'cancel': S.confirm = null; render(); return;
     case 'flush': flushQueue(false); return;
