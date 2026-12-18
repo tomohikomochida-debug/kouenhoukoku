@@ -230,13 +230,15 @@ const API = {
     const lag = Math.max(0, Math.round((now.getTime() - pressed.getTime()) / 60000));
     // もう押してある出勤・退勤は、打刻で上書きしない（直すときは理由を入れて「時刻を入力・修正する」から）
     const cur = findDay_(me.id, date) || {};
-    if (type === 'in' && cur.in) throw err_('今日の出勤はもう ' + cur.in + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
-    if (type === 'out' && cur.out && !crossFix) throw err_('今日の退勤はもう ' + cur.out + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
+    const already = (type === 'in' && cur.in) ? '出勤' : (type === 'out' && cur.out && !crossFix) ? '退勤' : '';
     const inPos = type === 'out' ? punchTrace_(me.id, date, pt).inPos : null;
+    const note = [b.via === 'beacon' ? 'beacon' : '', b.bg ? '画面を離れて送信' : '', Number(b.tries) > 1 ? b.tries + '回目' : '', b.lastErr ? '前回:' + String(b.lastErr).slice(0, 40) : '', already ? '反映せず（' + already + 'はもう ' + (type === 'in' ? cur.in : cur.out) + ' で記録あり）' : ''].filter(Boolean).join(' / ');
     pt.append({
       receivedAt: iso_(now), staffId: me.id, type, pressedAt: iso_(pressed), date, time,
-      lat: b.lat || '', lng: b.lng || '', acc: b.acc || '', site: b.site || '', clientId, bio: b.bio || '', device: String(b.device || '').slice(0, 80),
+      lat: b.lat || '', lng: b.lng || '', acc: b.acc || '', site: b.site || '', clientId, bio: b.bio || '', device: String(b.device || '').slice(0, 80), note,
     });
+    // もう押してある出勤・退勤は、打刻で上書きしない（直すときは理由を入れて「時刻を入力・修正する」から）。押した記録だけは残す
+    if (already) throw err_('今日の' + already + 'はもう ' + (type === 'in' ? cur.in : cur.out) + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
     const old = findDay_(me.id, date) || {};
     const upd = {
       staffId: me.id, date, kind: old.kind || b.kind || '出勤', half: old.half || '', pay: old.pay || '',
@@ -674,7 +676,7 @@ function hasContent_(r) { return !!(r.kind || r.in || r.out || String(r.checked)
 function punchTrace_(staffId, date, pt) {
   const out = { in: '', out: '', inPos: null };
   (pt || dataTable_('punches')).rows.forEach(r => {
-    if (r.staffId !== staffId || r.date !== date) return;
+    if (r.staffId !== staffId || r.date !== date || String(r.note || '').indexOf('反映せず') >= 0) return;
     if (r.type === 'in') { out.in = String(r.time); if (r.lat && r.lng) out.inPos = { lat: Number(r.lat), lng: Number(r.lng), acc: Number(r.acc) || 0 }; }
     if (r.type === 'out') out.out = String(r.time);
   });
@@ -700,7 +702,7 @@ function attachTrace_(days, from, to) {
   days.forEach(d => { map[key(d.staffId, d.date)] = d; d.pIn = ''; d.pOut = ''; d.inEnt = ''; d.outEnt = ''; });
   dataTable_('punches').rows.forEach(r => {
     if (r.date < from || r.date > to) return;
-    const d = map[key(r.staffId, r.date)]; if (!d) return;
+    const d = map[key(r.staffId, r.date)]; if (!d || String(r.note || '').indexOf('反映せず') >= 0) return;
     if (r.type === 'in') d.pIn = String(r.time); else if (r.type === 'out') d.pOut = String(r.time);
   });
   dataTable_('history').rows.forEach(h => {
