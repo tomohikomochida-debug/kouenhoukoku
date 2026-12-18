@@ -347,7 +347,7 @@ const S = {
   calRests: [], loaded: null, view: '', recMode: 'cal', period: periodOf(today()), fy: fyOf(today()), detail: null,
   yaStaff: null, yaMonth: today().slice(0,7), day: null, edit: null, confirm: null, menu: false, code: null,
   calEdit: null, reflect: null, history: null, staffEdit: null, setEdit: null, login: { step:'names', who:null, pin:'', pin1:'', code:'', err:'' },
-  queue: lsGet(LS.queue, []).map(x => { delete x.waiting; return x; }), sites: [], busy: false, pinAsk: null,
+  queue: (lsGet(LS.queue, []) || []).map(x => { delete x.waiting; return x; }), sites: [], busy: false, pinAsk: null,
   allMode: lsGet('tc_allmode', 'cal'), cStaff: null, cOnlyOpen: false,
 };
 const K = (id,s) => `${id}|${s}`;
@@ -523,10 +523,10 @@ const openFlag = (fl, d) => { fl = fl.filter(f => f.lv !== 'info'); return fl.so
 /* ===================== 通信 ===================== */
 function fetchT(url, opts, ms){ const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), ms||30000);
   return fetch(url, Object.assign({}, opts||{}, {signal:ac.signal})).finally(() => clearTimeout(tm)); }
-async function api(action, body={}, ms){
+async function api(action, body={}, ms, keepalive){
   if (!gasReady()) throw new Error('GAS の URL がまだ設定されていません（timecard.html の GAS_URL）');
   let res;
-  try { res = await fetchT(GAS_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({ app: 'timecard', action, token: S.token }, body)) }, ms); }
+  try { res = await fetchT(GAS_URL, Object.assign({ method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({ app: 'timecard', action, token: S.token }, body)) }, keepalive ? { keepalive:true } : {}), ms); }
   catch(e){ const x = new Error('つながりませんでした。電波のよい所でもう一度試してください'); x.network = true; throw x; }
   let d; try { d = await res.json(); } catch(e){ throw new Error('サーバーの返事が読めませんでした'); }
   if (!d.ok){ const x = new Error(d.error || 'エラーが起きました'); x.code = d.code; if (d.code === 'auth') logoutLocal(); throw x; }
@@ -601,6 +601,56 @@ async function loadCalRests(r){
     if (d.calWarning) toast(d.calWarning, true);
     render();
   } catch(e){ /* カレンダーが読めなくても、ほかはそのまま使える */ }
+}
+/* ===== 打刻の控え（送るまで消さない） =====
+   ・localStorage と IndexedDB の両方に残す（iPhoneでアプリがすぐ閉じられても消えないように）
+   ・送れたものだけ消す。送れた打刻は「送信済み」として最近10件を残す */
+const QDB = { db: null };
+function qdbOpen(){
+  if (QDB.db) return Promise.resolve(QDB.db);
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open('tc_queue', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('q', { keyPath: 'clientId' }); };
+      r.onsuccess = () => { QDB.db = r.result; res(QDB.db); };
+      r.onerror = () => res(null);
+    } catch(e){ res(null); }
+  });
+}
+async function qdbPut(it){ const db = await qdbOpen(); if (!db) return; try { const c = Object.assign({}, it); delete c.waiting; db.transaction('q','readwrite').objectStore('q').put(c); } catch(e){} }
+async function qdbDel(id){ const db = await qdbOpen(); if (!db) return; try { db.transaction('q','readwrite').objectStore('q').delete(id); } catch(e){} }
+async function qdbAll(){ const db = await qdbOpen(); if (!db) return []; return new Promise(res => { try { const r = db.transaction('q').objectStore('q').getAll(); r.onsuccess = () => res(r.result || []); r.onerror = () => res([]); } catch(e){ res([]); } }); }
+function queueSave(){ lsSet(LS.queue, S.queue.map(x => { const c = Object.assign({}, x); delete c.waiting; return c; })); }
+function queueAdd(it){ S.queue.push(it); queueSave(); qdbPut(it); }
+function queueDrop(it){ const i = S.queue.indexOf(it); if (i >= 0) S.queue.splice(i, 1); queueSave(); qdbDel(it.clientId); }
+function queueTouch(it){ queueSave(); qdbPut(it); }
+/** 起動したとき：IndexedDB にだけ残っていた打刻も戻す */
+async function queueRestore(){
+  const all = await qdbAll(); let added = 0;
+  all.forEach(x => { if (x && x.clientId && !S.queue.some(q => q.clientId === x.clientId)){ S.queue.push(x); added++; } });
+  if (added) queueSave();
+  S.queue.forEach(x => qdbPut(x));
+  return added;
+}
+function sentLogAdd(it, r){
+  const l = lsGet('tc_sentlog', []) || [];
+  l.unshift({ staffId: it.staffId, type: it.type, time: jstParts(new Date(it.pressedAt)).time, date: r && r.day ? r.day.date : jstParts(new Date(it.pressedAt)).date, at: nowHM().slice(0,5), tries: it.tries || 1 });
+  lsSet('tc_sentlog', l.slice(0, 10));
+}
+/** 画面を離れるとき：まだ送れていない打刻を、ブラウザに預けて送ってもらう（届いたかは次に開いたときに確かめる） */
+function beaconQueue(){
+  if (!S.token || !S.me || !navigator.sendBeacon) return;
+  S.queue.filter(x => (!x.staffId || x.staffId === S.me.id) && !x.waiting).forEach(it => {
+    try { navigator.sendBeacon(GAS_URL, new Blob([JSON.stringify(Object.assign({ app:'timecard', action:'punch', token:S.token }, it, { via:'beacon' }))], { type:'text/plain;charset=utf-8' })); } catch(e){}
+  });
+}
+/** 画面を離れるときに、位置待ち・確認待ちのまま止まっている打刻は、そのまま送れる状態にする（止まったまま送られないのを防ぐ） */
+function releaseWaiting(){
+  let ch = false;
+  S.queue.forEach(x => { if (x.waiting){ delete x.waiting; x.bg = true; ch = true; } });
+  if (S.awayAsk && S.awayAsk.resolve){ const r = S.awayAsk.resolve; S.awayAsk = null; r({ act:'bg' }); }
+  if (S.farAsk && S.farAsk.resolve){ const r = S.farAsk.resolve; S.farAsk = null; r({ act:'bg' }); }
+  if (ch) queueSave();
 }
 function putDay(x){ if (!x || !x.staffId) return; S.days[K(x.staffId, x.date)] = x; }
 async function loadSites(){
@@ -692,7 +742,7 @@ async function doPunch(type){
   toast('記録しています…');
   // 押した時刻で、まず端末に残して画面に出す（位置を待つあいだにアプリを閉じても消えない）
   const item = { staffId: S.me.id, clientId: uuid(), type, pressedAt, site, kind, bio, device: device(), lat: '', lng: '', acc: '' };
-  S.queue.push(item); lsSet(LS.queue, S.queue);
+  queueAdd(item);
   const t = Object.assign({}, jstParts(new Date(pressedAt)));
   if (type === 'out'){ const o = openShift(S.me.id); if (o && o.date !== t.date) t.date = o.date; }   // 夜勤：昨日の出勤の退勤にする
   const k = K(S.me.id, t.date), prevDay = S.days[k], old = prevDay || { staffId:S.me.id, date:t.date, kind, brk:S.settings.break };
@@ -701,6 +751,7 @@ async function doPunch(type){
   render();
   item.waiting = true;
   let pos = await getPos();
+  if (pos){ Object.assign(item, { lat: pos.lat, lng: pos.lng, acc: pos.acc }); queueTouch(item); }   // 確認の画面の前に位置を付けておく（画面を離れて送られても位置が残る）
   // 朝の出勤は事務所で押す。離れていたら、直行か、事務所に着いてから押すかを聞く
   if (type === 'in' && directPre){ item.direct = true; S.direct = false; }
   else if (type === 'in'){
@@ -710,8 +761,9 @@ async function doPunch(type){
       const ans = await new Promise(resolve => { S.awayAsk = { dist: away, site, resolve, busy:false }; render(); });
       if (ans.act === 'retry'){ S.awayAsk = { dist: away, site, busy:true }; render(); const p2 = await getPos(true); if (p2) pos = p2; away = officeAway(pos); continue; }
       S.awayAsk = null;
+      if (ans.act === 'bg') break;   // 画面を離れた：そのまま送る（事務所から離れて出勤の特記が付く）
       if (ans.act === 'cancel'){
-        S.queue.splice(S.queue.indexOf(item), 1); lsSet(LS.queue, S.queue);
+        queueDrop(item);
         if (prevDay) S.days[k] = prevDay; else delete S.days[k];
         render(); toast('出勤の記録を取り消しました。事務所に着いてから押してください'); return;
       }
@@ -727,8 +779,8 @@ async function doPunch(type){
       $('#toast').className = 'toast';
       const ans = await new Promise(resolve => { S.farAsk = { dist: far, site: site || (old.outSite || old.site || ''), resolve }; render(); });
       S.farAsk = null;
-      if (ans.act !== 'now'){
-        S.queue.splice(S.queue.indexOf(item), 1); lsSet(LS.queue, S.queue);
+      if (ans.act !== 'now' && ans.act !== 'bg'){
+        queueDrop(item);
         if (prevDay) S.days[k] = prevDay; else delete S.days[k];
         if (ans.act === 'forgot'){
           const d0 = prevDay || {};
@@ -743,7 +795,7 @@ async function doPunch(type){
   }
   if (type === 'in' && pos) lsSet('tc_inpos', { date: t.date, staffId: S.me.id, lat: pos.lat, lng: pos.lng, acc: pos.acc });
   if (pos){ Object.assign(item, { lat: pos.lat, lng: pos.lng, acc: pos.acc }); if (S.days[k]) S.days[k].gps = true; }
-  delete item.waiting; lsSet(LS.queue, S.queue);
+  delete item.waiting; queueTouch(item);
   render();
   await flushQueue(true);
 }
@@ -756,13 +808,15 @@ async function flushQueue(fromPunch){
   let sent = 0;
   while (S.token && S.me && mine().length){
     const it = mine()[0];
-    const drop = () => { S.queue.splice(S.queue.indexOf(it), 1); lsSet(LS.queue, S.queue); };
+    const drop = () => queueDrop(it);
+    it.tries = (it.tries || 0) + 1; if (!it.firstTry) it.firstTry = Date.now(); queueTouch(it);
     try {
-      const r = await api('punch', it, 25000);
-      putDay(r.day); drop(); sent++;
+      const r = await api('punch', it, 30000, true);
+      putDay(r.day); sentLogAdd(it, r); drop(); sent++;
       if (fromPunch) toast(`${it.type==='in'?'出勤':'退勤'} ${jstParts(new Date(it.pressedAt)).time} を記録しました`);
     } catch(e){
       if (e.code === 'closed' || e.code === 'invalid'){ drop(); toast(e.message, true); setTimeout(() => loadData(true), 300); continue; }
+      it.lastErr = e.network ? '電波なし' : String(e.code || e.message || '').slice(0, 40); queueTouch(it);
       if (e.network){ if (fromPunch) toast('電波がないので端末に保存しました。つながったら送ります'); }
       else toast('打刻は端末に保存してあります。あとで自動で送ります（' + e.message + '）', true);
       break;
@@ -873,6 +927,8 @@ async function afterLogin(d){
 function logoutLocal(){ S.token = null; S.me = null; lsSet(LS.token, null); lsSet(LS.me, null); lsSet(LS.cache, null); S.loaded = null; S.days = {}; S.staff = []; S.calRests = []; render(); }
 
 /* ---------- 打刻 ---------- */
+/** その日のその打刻が、まだ送れずに端末に残っているか */
+function qOf(type, d){ return !!(d && S.queue.some(x => (!x.staffId || x.staffId === S.me.id) && x.type === type && (jstParts(new Date(x.pressedAt)).date === d.date || (type === 'out' && d.date && addDays(d.date, 1) === jstParts(new Date(x.pressedAt)).date)))); }
 function punchView(){
   const td = today(), os = openShift(S.me.id), night = os && os.date !== td, d = night ? os.d : (getDay(S.me.id, td) || {});
   if (S.directDate !== td){ S.direct = false; S.directDate = td; }
@@ -888,17 +944,21 @@ function punchView(){
   const pd = prev && getDay(S.me.id, prev);
   const missing = pd && pd.in && !pd.out && !isClosed(prev) && !(night && prev === os.date);
   // 現場名は前の日のものを入れない（毎朝空欄。出勤後は今日の現場を退勤の欄に出す）
+  const qm = S.queue.filter(x => !x.staffId || x.staffId === S.me.id);
+  const qBanner = qm.length ? `<div class="banner danger"><span class="grow"><b>まだ会社に届いていない打刻が ${qm.length}件あります。</b>（${qm.slice(0,3).map(x => `${dlabel(jstParts(new Date(x.pressedAt)).date)} ${x.type==='in'?'出勤':'退勤'} ${jstParts(new Date(x.pressedAt)).time}`).join('、')}）スマホに残してあるので消えません。電波のよい所でアプリを開くと自動で送ります。${qm[0].lastErr ? `<span class="small muted">（${esc(qm[0].lastErr)}・${qm[0].tries || 0}回）</span>` : ''}</span><button class="btn primary" data-act="flush">今送る</button></div>` : '';
+  const sl = (lsGet('tc_sentlog', []) || []).filter(x => x.staffId === S.me.id).slice(0, 2);
   return `
+  ${qBanner}
   ${missing ? `<div class="banner danger"><span class="grow"><b>${dlabel(prev)}の退勤が未入力です。</b>あとから入力してください。</span><button class="btn" data-act="edit" data-arg="${S.me.id}|${prev}">入力する</button></div>` : ''}
   ${night ? `<div class="banner ok"><span class="grow"><b>夜勤中</b>　${dlabel(os.date)} ${esc(os.d.in)}から。退勤を押すと、${dlabel(os.date)}の勤務の退勤（翌${nowHM()}）として記録します。</span></div>` : ''}
   ${isRest(d) && !d.half ? `<div class="banner ok"><span class="grow">今日は<b>休み</b>で登録されています。出勤したときは、そのまま出勤を押してください。</span></div>` : ''}
   <section class="panel">
     <div class="clock"><div class="date">${dlabel(td)}</div><div class="time num" id="clock">${nowHM()}</div></div>
     <div class="status">
-      ${d.in ? `<span class="pill ok">出勤 ${d.in}</span>` : `<span class="pill">未出勤</span>`}
-      ${d.out ? `<span class="pill ok">退勤 ${outText(d)}</span>` : ''}
-      ${q ? `<span class="pill warn">未送信 ${q}件</span>` : ''}
+      ${d.in ? `<span class="pill ${qOf('in', d) ? 'warn' : 'ok'}">出勤 ${d.in}${qOf('in', d) ? '　送信待ち' : '　✓'}</span>` : `<span class="pill">未出勤</span>`}
+      ${d.out ? `<span class="pill ${qOf('out', d) ? 'warn' : 'ok'}">退勤 ${outText(d)}${qOf('out', d) ? '　送信待ち' : '　✓'}</span>` : ''}
     </div>
+    ${sl.length ? `<div class="small muted" style="text-align:center">会社に届いた打刻：${sl.map(x => `${x.type==='in'?'出勤':'退勤'} ${esc(x.time)}（${esc(x.at)}に届きました）`).join('　')}</div>` : ''}
     ${S.confirm === 'in' || S.confirm === 'out' ? `<div class="banner warn"><span class="grow">今日の${S.confirm==='in'?'出勤':'退勤'}はもう ${esc(S.confirm==='in' ? d.in : outText(d))} で記録されています。押し直しはできません。まちがいのときは、理由を入れて直してください。</span><button class="btn" data-act="cancel">やめる</button><button class="btn primary" data-act="fixToday">理由を入れて直す</button></div>` : ''}
     ${wayHTML}
     <div class="punch">
@@ -1722,7 +1782,7 @@ document.addEventListener('click', async e => {
     case 'fixToday': S.confirm = null; S.edit = { key: K(S.me.id, today()) }; render(); return;
     case 'setDirect': S.direct = arg === '1'; S.directDate = today(); render(); if (S.direct){ const f = $('#site'); if (f && !f.value.trim()) f.focus(); } return;
     case 'cancel': S.confirm = null; render(); return;
-    case 'flush': flushQueue(false); return;
+    case 'flush': toast('送っています…'); flushQueue(false).then(() => { if (S.queue.some(x => !x.staffId || x.staffId === S.me.id)) toast('まだ送れませんでした。電波のよい所でもう一度押してください', true); }); return;
     // 記録
     case 'recmode': S.recMode = arg; if (arg === 'cal') S.scrollMonth = today().slice(0,7); render(); return;
     case 'period': S.period = shiftPeriod(S.period, Number(arg)); S.confirm = null; await loadData(false); render(); return;
@@ -1849,10 +1909,17 @@ document.addEventListener('change', e => {
 window.addEventListener('online', () => { render(); flushQueue(false); });
 window.addEventListener('offline', () => render());
 setInterval(() => { const c = $('#clock'); if (c) c.textContent = nowHM(); }, 5000);
-setInterval(() => { if (navigator.onLine) flushQueue(false); }, 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.token){ flushQueue(false); if (S.view === 'punch') render(); } });
+setInterval(() => { if (S.queue.length) flushQueue(false); }, 30000);   // 未送信があるときは30秒ごとに送ってみる（onLine はあてにならないので見ない）
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden'){ releaseWaiting(); beaconQueue(); return; }
+  if (S.token){ flushQueue(false); setTimeout(() => flushQueue(false), 4000); if (S.view === 'punch') render(); }
+});
+window.addEventListener('pagehide', () => { releaseWaiting(); beaconQueue(); });
+window.addEventListener('pageshow', e => { if (e.persisted && S.token) flushQueue(false); });
 
 /* ===================== 起動 ===================== */
+// 電波がなくても開けるように、このページを端末に保存しておく（tc_sw.js）
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('tc_sw.js', { scope: './timecard' }).catch(() => {}); } catch(e){} }
 (async function boot(){
   const m = location.hash.match(/enroll=([A-Za-z0-9]{6,40})/);
   if (m){ S.login = { step:'newpin', who:null, pin:'', pin1:'', code:m[1], err:'' }; S.token = null; S.me = null; }
@@ -1864,6 +1931,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     S.view = S.me.punch ? 'punch' : 'all';
     loadCache();
     render();
+    await queueRestore();
     flushQueue(false);
     await loadData(true);
     if (!S.token) return;
