@@ -299,13 +299,8 @@ const API = {
       if (inT && inT > nowT) throw err_('まだ来ていない時刻（出勤 ' + inT + '）は入れられません');
       if (outT && outT > nowT && !(inT && outT < inT)) throw err_('まだ来ていない時刻（退勤 ' + outT + '）は入れられません');
     }
-    // スタッフが自分で直すときは、打刻した時刻より長くはできない（出勤を早く・退勤を遅くは担当が理由を入れて直す）
-    if (!admin) {
-      const tr = punchTrace_(st.id, date);
-      const later = (a, b2) => toMinTc_(a) > toMinTc_(b2);
-      if (tr.out && outT && outT !== tr.out && !(inT && outT < inT) && !(tr.out < (old.in || inT)) && later(outT, tr.out)) throw err_('退勤は、打刻した時刻（' + tr.out + '）より遅くはできません。遅くまで働いていたときは担当に伝えてください');
-      if (tr.in && inT && later(tr.in, inT)) throw err_('出勤は、打刻した時刻（' + tr.in + '）より早くはできません。早く来ていたときは担当に伝えてください');
-    }
+    // 打刻より長くする修正（出勤を早く・退勤を遅く）も、理由があれば入れられる。そのかわり集計に赤い特記（確認が必要）で出る
+
     const nv = { kind, in: inT, out: outT, brk: String(brk), site: String(b.site || '') };
     const labels = { kind: '区分', in: '出勤', out: '退勤', brk: '休憩（分）', site: '現場' };
     if (b.outSite !== undefined) { const os = String(b.outSite || '').trim(); nv.outSite = os === nv.site ? '' : os; labels.outSite = '退勤の現場'; }
