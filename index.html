@@ -103,6 +103,8 @@ summary .q{width:20px;height:20px;border-radius:50%;background:var(--leaf);color
 .app.lift{position:fixed;z-index:40;pointer-events:none;box-shadow:0 18px 40px -12px rgba(0,0,0,.45);transform:scale(1.04);transition:none}
 .app.ghost{border-style:dashed;background:var(--field);box-shadow:none}
 .app.ghost>*{visibility:hidden}
+.app.going{opacity:.72}
+.app.going h2::after{content:'　開いています…';font-size:.72em;font-weight:700;color:var(--tape,#C77C30)}
 .grid.sorting .app:not(.lift):not(.ghost){animation:wob .35s ease-in-out infinite alternate}
 @keyframes wob{from{transform:rotate(-.6deg)}to{transform:rotate(.6deg)}}
 .sorthint{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--bark);margin:8px 4px 0}
@@ -111,6 +113,7 @@ summary .q{width:20px;height:20px;border-radius:50%;background:var(--leaf);color
 @media (prefers-reduced-motion:reduce){ *{transition:none!important} }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<script src="lib/app_base.js?v=1" defer></script>
 </head>
 <body>
 <main>
@@ -228,6 +231,13 @@ function orderedApps(){   // 覚えている並び → まだ並びにない（�
     const p = mk('p');  p.textContent = a.desc;
     box.append(h, p); link.append(chip, box); grid.append(link);
   }
+})();
+
+/* 押したカードに「開いています…」を出す（電波が弱いときに、押せたか分からず何度も押すのを防ぐ） */
+(function going(){
+  const clear = () => document.querySelectorAll('.app.going').forEach(a => a.classList.remove('going'));
+  document.getElementById('grid').addEventListener('click', e => { const a = e.target.closest('.app'); if (!a || e.defaultPrevented) return; clear(); a.classList.add('going'); setTimeout(clear, 15000); });
+  window.addEventListener('pageshow', clear);   // 戻ってきたとき
 })();
 
 /* 要点まとめのリマインド：まだ見ていない返事・返事待ちを、ホームの一番上とカードに出す

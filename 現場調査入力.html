@@ -28,6 +28,13 @@
   .casebar select{ flex:1 1 220px; min-width:0; font-size:15px; min-height:44px; }
   .newcase{ background:#E8711A; color:#fff; border:none; border-radius:10px; padding:11px 18px; font-size:16px; font-weight:700; min-height:44px; box-shadow:0 2px 6px rgba(0,0,0,.18); white-space:nowrap; }
   .newcase:active{ transform:translateY(1px); box-shadow:0 1px 3px rgba(0,0,0,.18); }
+  #caseLoad{ position:fixed; inset:0; z-index:9000; display:none; align-items:center; justify-content:center; background:rgba(246,245,240,.72); }
+  #caseLoad.on{ display:flex; animation:clIn .2s .25s both; }   /* すぐ終わるときは見せない（触れないようにはしておく） */
+  .photos.busy .addph{ opacity:.45; pointer-events:none; }
+  .photos.busy::after{ content:"⏳ 写真を取り込んでいます…"; flex-basis:100%; font-size:14px; font-weight:700; color:var(--accent); padding:4px 2px; }
+  #caseLoad div{ background:var(--accent); color:#fff; font-size:16px; font-weight:700; padding:16px 24px; border-radius:14px; box-shadow:0 8px 28px rgba(0,0,0,.28); max-width:86vw; line-height:1.6; text-align:center; }
+  #caseLoad button{ display:block; margin:12px auto 0; font:inherit; font-size:15px; border:0; border-radius:10px; padding:10px 18px; background:#fff; color:var(--accent); }
+  @keyframes clIn{ from{ opacity:0; } to{ opacity:1; } }
   .casebar .copycase{ font-size:13px; padding:7px 9px; }
   .casebar .delcase{ color:#b3261e; font-size:13px; padding:7px 9px; }
   .dispref{ margin-top:12px; }
@@ -462,8 +469,10 @@ body.camphone>*:not(#cph):not(.toast){display:none!important}
   @keyframes missflash{ 0%,40%{ box-shadow:0 0 0 4px #D62828; } 100%{ box-shadow:0 0 0 0 rgba(214,40,40,0); } }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<script src="lib/app_base.js?v=1" defer></script>
 </head>
 <body>
+<div id="caseLoad" role="status"><div>案件を読み込んでいます…</div></div>
 <header>
   <a class="home-btn" href="index.html" title="アプリ一覧にもどる" aria-label="アプリ一覧（ホーム）にもどる"><span class="hb-ic">🏠</span><span class="hb-t">ホーム</span></a>
   <h1>現場調査 → 写真帳</h1>
@@ -3538,16 +3547,16 @@ const PKINDS=["植栽","植替え","土壌改良","低木・地被"];
 const PROPS=["なし","二脚鳥居","三脚鳥居","八ツ掛","布掛","添え木","地下支柱"];
 const SOILM=["土壌改良材混入","エアースコップ","縦穴式","放射状溝掘り","客土入替","その他"];
 function plantDefaults(o){ return Object.assign({type:"plant",pk:"植栽",species:"",h:"",pc:"",pw:"",prop:"なし",oldSpecies:"",oldC:"",method:"",depth:"",mat:"",qty:"1",unit:"本",memo:"",up:""},o||{}); }
-function afterRestore(){ lastKey=null; normalize(); markDirty(); syncMode(); renderTrees(); renderMap(); const bk=document.getElementById("book"); if(bk&&bk.style.display!=="none") renderBook(); const qt=document.getElementById("quote"); if(qt&&qt.style.display!=="none") renderQuote(); updUndoBtn(); }
+function afterRestore(){ lastKey=null; normalize(); markDirty(); syncMode(); renderTrees(); const bk=document.getElementById("book"); if(bk&&bk.style.display!=="none") renderBook(); const qt=document.getElementById("quote"); if(qt&&qt.style.display!=="none") renderQuote(); updUndoBtn(); }
 function doUndo(){ if(!undoStack.length) return; redoStack.push(snapClone()); state=undoStack.pop(); afterRestore(); }
 function doRedo(){ if(!redoStack.length) return; undoStack.push(snapClone()); state=redoStack.pop(); afterRestore(); }
 let reIdx=-1;
 function rowDown(ev,i){ ev.preventDefault(); ev.stopPropagation(); pushUndo("reorder"); reIdx=i; window.addEventListener("pointermove",rowMove); window.addEventListener("pointerup",rowUp); }
 function rowMove(ev){ if(reIdx<0) return; const cards=[...document.querySelectorAll("#trees .tree")]; let target=reIdx;
   for(let k=0;k<cards.length;k++){ const r=cards[k].getBoundingClientRect(); if(ev.clientY < r.top+r.height/2){ target=k; break; } target=k; }
-  if(target!==reIdx){ const x=state.trees.splice(reIdx,1)[0]; state.trees.splice(target,0,x); reIdx=target; markDirty(); renderTrees(); renderMap(); } }
+  if(target!==reIdx){ const x=state.trees.splice(reIdx,1)[0]; state.trees.splice(target,0,x); reIdx=target; markDirty(); renderTrees(); } }
 function rowUp(){ if(reIdx<0) return; reIdx=-1; window.removeEventListener("pointermove",rowMove); window.removeEventListener("pointerup",rowUp); }
-function moveCard(from,to){ if(to<0||to>=state.trees.length||from===to) return; pushUndo("reorder"); const x=state.trees.splice(from,1)[0]; state.trees.splice(to,0,x); markDirty(); renderTrees(); renderMap(); }
+function moveCard(from,to){ if(to<0||to>=state.trees.length||from===to) return; pushUndo("reorder"); const x=state.trees.splice(from,1)[0]; state.trees.splice(to,0,x); markDirty(); renderTrees(); }
 
 /* IndexedDB */
 const DB_NAME="genbaDB", DB_TMP="genbaDB_tmp";
@@ -3638,7 +3647,9 @@ async function casePut(id,st,cur){
 async function caseGet(id,cur){
   const sk=await idbGet("case_"+id); if(!sk||!sk._ph) return sk;
   const map={}, miss=[];
-  for(const h of phRefs(sk)){ const b=await idbGet(PH_KEY+h); if(b==null){ miss.push(h); continue; } map[h]=typeof b==="string"?b:await blobToDataUrl(b); }
+  const hs=[...phRefs(sk)];
+  for(let i=0;i<hs.length;i+=12) await Promise.all(hs.slice(i,i+12).map(async h=>{   // 12枚ずつまとめて読む（1枚ずつだと、待ち時間が枚数分かかる）
+    const b=await idbGet(PH_KEY+h); if(b==null){ miss.push(h); return; } map[h]=typeof b==="string"?b:await blobToDataUrl(b); }));
   if(cur){ phHash=new Map(); for(const h in map) if(typeof map[h]==="string") phHash.set(phKey(map[h]),{v:map[h],h}); }
   const back=v=>{ if(typeof v==="string") return PH_RE.test(v)?(map[v.slice(PH_REF.length)]||""):v;
     if(Array.isArray(v)) return v.filter(x=>!(typeof x==="string"&&PH_RE.test(x)&&!map[x.slice(PH_REF.length)])).map(back);   // 見つからない写真は並びから外す
@@ -3654,12 +3665,20 @@ async function phCleanup(){
 function markDirty(){ document.getElementById("saveState").textContent="保存中…"; if(typeof casePhRefresh==="function") casePhRefresh();
   clearTimeout(saveTimer); saveTimer=setTimeout(save,500); }
 let caseId=null, casesIndex=[];
+/* caseReady：いま開いている案件の中身（写真も）を読み込み終わっているか。
+   読み込みの途中は画面の中身がまだ空なので、このあいだに保存・共有をすると、空の内容で上書きしてしまう。
+   ＝ false のあいだは save() は何もしない。みんなの共有（下の gcSync）も true になるのを待ってから始める */
+let caseReady=false, caseWork=false;   // caseWork：切りかえ・新規・削除の途中（連打の2回目は受け付けない）
+function caseLoading(on,text){ const el=document.getElementById("caseLoad"); if(!el) return; if(on) el.firstElementChild.textContent=text||"案件を読み込んでいます…"; el.classList.toggle("on",!!on); }
+/* 案件を切りかえる仕事を1つずつ行う。終わるまで画面を触れないようにして、読み込み中と分かるようにする */
+async function caseDo(text,fn){ if(caseWork||!caseReady) return; caseWork=true; caseLoading(true,text);
+  try{ return await fn(); } catch(e){ console.warn(e); renderCaseBar(); toast("うまくいきませんでした。もう一度やってみてください（データはそのままです）",4000); } finally{ caseWork=false; caseReady=true; caseLoading(false); } }
 function newId(){ return "c"+Date.now()+Math.floor(Math.random()*1000); }
 function emptyState(){ return { mode:(state&&state.mode)||"tree", caseName:"", caseDate:today(), place:"", maps:[], curMap:null, numMode:(state&&state.numMode)||"seq", mapMarkers:[], extras:{carry:"",dispose:"",misc:""}, taxRate:0.1, trees:[] }; }
 /* 探すための言葉（樹種・作業・外構の品目・メモの頭） */
 function kwOf(st){ const a=new Set(); (st&&st.trees||[]).forEach(t=>{ [t.species,t.work,t.item].forEach(v=>{ v=String(v||"").trim(); if(v) a.add(v.slice(0,30)); }); const mm=String(t.memo||"").trim(); if(mm) a.add(mm.slice(0,40)); }); return [...a].join(" ").slice(0,1500); }
 function touchIndex(){ const meta={id:caseId,name:state.caseName||"(無題)",date:state.caseDate||"",updatedAt:Date.now(),n:(state.trees||[]).length,place:state.place||"",kw:kwOf(state)}; const e=casesIndex.find(c=>c.id===caseId); if(e) Object.assign(e,meta); else casesIndex.unshift(meta); }
-async function save(){ try{ if(!caseId) caseId=newId(); touchIndex();
+async function save(){ if(!caseReady) return; try{ if(!caseId) caseId=newId(); touchIndex();
   await casePut(caseId, state, true); await idbSet("cases",casesIndex); await idbSet("current",caseId);
   document.getElementById("saveState").textContent="保存済"; renderCaseBar(); updateStorage();
 }catch(e){ document.getElementById("saveState").textContent="保存失敗"; } }
@@ -3667,22 +3686,25 @@ function renderCaseBar(){ const sel=document.getElementById("caseSel"); if(!sel)
   const list=casesIndex.slice().sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
   sel.innerHTML=list.map(c=>`<option value="${esc(c.id)}" ${c.id===caseId?"selected":""}>${esc(c.name||"(無題)")}｜${esc(c.date)}（${c.n||0}件）</option>`).join(""); }
 async function updateStorage(){ try{ if(navigator.storage&&navigator.storage.estimate){ const e=await navigator.storage.estimate(); const mb=((e.usage||0)/1048576).toFixed(1); const el=document.getElementById("capText"); if(el) el.textContent="使用容量 "+mb+"MB／案件 "+casesIndex.length+"件"; } }catch(e){} }
-async function newCase(){ await save(); caseId=newId(); state=emptyState(); undoStack=[]; redoStack=[]; normalize(); await save(); syncMode(); renderTrees(); renderMap(); renderCaseBar(); showTab("input"); window.scrollTo({top:0,behavior:"smooth"}); toast("新しい現場調査を作りました。案件名から入れてください"); }
-async function switchCase(id){ if(!id||id===caseId){ return; } await save(); const st=await caseGet(id,true); if(!st) return; state=st; caseId=id; undoStack=[]; redoStack=[]; normalize(); await idbSet("current",id); syncMode(); renderTrees(); renderMap(); renderCaseBar(); updUndoBtn(); showTab("input"); }
+async function newCase(){ return caseDo("新しい現場調査を作っています…",async()=>{ await save(); caseId=newId(); state=emptyState(); undoStack=[]; redoStack=[]; normalize(); await save(); syncMode(); renderTrees(); renderCaseBar(); showTab("input"); window.scrollTo({top:0,behavior:"smooth"}); toast("新しい現場調査を作りました。案件名から入れてください"); }); }
+async function switchCase(id){ if(!id||id===caseId){ return; }
+  return caseDo("案件を開いています…",async()=>{ await save(); clearTimeout(saveTimer); caseReady=false; const st=await caseGet(id,true); if(!st){ caseReady=true; renderCaseBar(); toast("この案件を開けませんでした。もう一度選んでください"); return; }
+    state=st; caseId=id; undoStack=[]; redoStack=[]; normalize(); caseReady=true; await idbSet("current",id); syncMode(); renderTrees(); renderCaseBar(); updUndoBtn(); showTab("input"); }); }
 /* 案件をまるごとコピー（写真・図面・番号も）。元の案件はそのまま、コピーのほうを開く。いらなければ「この案件を削除」 */
 async function copyCase(){ if(!caseId) return; await save();
   const base=state.caseName||"(無題)", v=prompt("コピーした案件の名前（元の案件はそのまま残ります）",base+"（コピー）"); if(v===null) return;
   const st=JSON.parse(JSON.stringify(state)); st.caseName=String(v).trim()||base+"（コピー）";
   const from=base; caseId=newId(); state=st; undoStack=[]; redoStack=[]; normalize();
-  await save(); markDirty(); syncMode(); renderTrees(); renderMap(); renderCaseBar(); updUndoBtn(); showTab("input");
+  await save(); markDirty(); syncMode(); renderTrees(); renderCaseBar(); updUndoBtn(); showTab("input");
   const cn=document.getElementById("caseName"); if(cn) cn.value=state.caseName;
   window.scrollTo({top:0,behavior:"smooth"});
   toast("「"+from+"」をコピーして「"+state.caseName+"」を作りました。元の案件は案件の選択から開けます（いらなければ「この案件を削除」）",6000); }
-async function deleteCase(){ if(!caseId||!casesIndex.length) return; if(!confirm("この案件を削除しますか？（元に戻せません）")) return;
-  casesIndex=casesIndex.filter(c=>c.id!==caseId); try{ await idbDel("case_"+caseId); }catch(e){}
-  if(casesIndex.length){ caseId=casesIndex[0].id; state=(await caseGet(caseId,true))||emptyState(); }
-  else { caseId=newId(); state=emptyState(); }
-  undoStack=[]; redoStack=[]; normalize(); await save(); syncMode(); renderTrees(); renderMap(); renderCaseBar(); setTimeout(()=>phCleanup().then(updateStorage).catch(()=>{}),3000); }
+async function deleteCase(){ if(!caseId||!casesIndex.length||caseWork||!caseReady) return; if(!confirm("この案件を削除しますか？（元に戻せません）")) return;
+  return caseDo("削除しています…",async()=>{ clearTimeout(saveTimer); caseReady=false;   // 次の案件を読み込み終わるまで保存しない（消した案件の中身で次の案件を上書きしない）
+    casesIndex=casesIndex.filter(c=>c.id!==caseId); try{ await idbDel("case_"+caseId); }catch(e){}
+    if(casesIndex.length){ const nid=casesIndex[0].id, st=await caseGet(nid,true); caseId=nid; state=st||emptyState(); }
+    else { caseId=newId(); state=emptyState(); }
+    undoStack=[]; redoStack=[]; normalize(); caseReady=true; await save(); syncMode(); renderTrees(); renderCaseBar(); setTimeout(()=>phCleanup().then(updateStorage).catch(()=>{}),3000); }); }
 async function backupAll(){ await save(); const out={version:1,cases:[]}; for(const c of casesIndex){ const st=await caseGet(c.id); out.cases.push({meta:c,state:st}); }
   const blob=new Blob([JSON.stringify(out)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="現場調査_全案件バックアップ_"+today()+".json"; a.click(); }
 function restoreAll(ev){ const f=ev.target.files[0]; if(!f) return; const rd=new FileReader();
@@ -4358,7 +4380,7 @@ function mapClick(ev){ if(Date.now()-(window.__jd||0)<300) return;
     if(f){ selMap(f.z.id); toast("区画"+f.code+"を開きました"); const mb=document.getElementById("mapbox"); if(mb&&mb.scrollIntoView) mb.scrollIntoView({behavior:"smooth",block:"center"}); }
     else toast("全体図には番号を置けません。枠をタップするか、上のタブで区画を開いてください"); return; }
   pushUndo("pin"); let idx=activePlace; if(idx<0){ addTree(false,true); idx=state.trees.length-1; }
-  state.trees[idx].mx=x; state.trees[idx].my=y; state.trees[idx].mauto=false; state.trees[idx].zone=cm.id; state.trees[idx].zoneManual=true; activePlace=-1; autoPlace(); markDirty(); renderTrees(); renderMap(); }
+  state.trees[idx].mx=x; state.trees[idx].my=y; state.trees[idx].mauto=false; state.trees[idx].zone=cm.id; state.trees[idx].zoneManual=true; activePlace=-1; autoPlace(); markDirty(); renderTrees(); }
 let dragIdx=-1, dragRect=null, dragStart=null, dragMoved=false;
 function mkAbsorb(ev){ ev.stopPropagation(); }
 function mkDown(ev,i){ ev.preventDefault(); ev.stopPropagation(); dragIdx=i; dragMoved=false; dragStart={x:ev.clientX,y:ev.clientY};
@@ -4821,18 +4843,21 @@ window.addEventListener("resize",()=>{ if(GV) gsiResize(); });
 /* モデル */
 function addTree(scroll,noUndo){ if(scroll===undefined) scroll=true; if(!noUndo) pushUndo("add"); state.trees.push(state.mode==="exterior"?{type:"exterior",item:"",qty:"",unit:"",memo:"",photos:[]}:state.mode==="plant"?plantDefaults({photos:[]}):{type:"tree",species:"",h:"",c:"",work:"強剪定",memo:"",photos:[]});
   if((zoneMaps().length>=2||overview())&&CM()&&!isAll(CM())) state.trees[state.trees.length-1].zone=CM().id; // 図面が分かれているときは、いま開いている区画に
-  camOnAdd(state.trees[state.trees.length-1]); markDirty(); renderTrees(); if(scroll){ const el=document.querySelector("#trees .tree:last-child"); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:"smooth",block:"center"}); } }
+  camOnAdd(state.trees[state.trees.length-1]); markDirty(); renderAdded(); if(scroll){ const el=document.querySelector("#trees .tree:last-child"); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:"smooth",block:"center"}); } }
 function delTree(i){ if(confirm(noOfIdx(i)+"番を削除しますか？")){ pushUndo("del"); state.trees.splice(i,1); autoPlace(); markDirty(); renderTrees(); } }
 function move(i,d){ const j=i+d; if(j<0||j>=state.trees.length) return; pushUndo("move"); [state.trees[i],state.trees[j]]=[state.trees[j],state.trees[i]]; markDirty(); renderTrees(); }
 async function addPhoto(i,input,keepOrig){ if(!input.files||!input.files.length) return; pushUndo("photo"+i);
   const t=state.trees[i]; t.photos=t.photos||[];
+  { const pb=input.closest(".photos"); if(pb) pb.classList.add("busy"); }   // 取り込んでいる間は「取り込んでいます」を出す（描き直すと消える）
   const files=[...input.files], exs=await Promise.all(files.map(exifInfo)); // 縮めると位置情報が消えるので先に読む
   if(keepOrig){ for(const f of files) await ORIG.add(f,"現場調査_"+(state.caseName||"")+"_No"+noOfIdx(i)); origRefresh(); } // カメラで撮った元の写真は、あとで写真アプリへまとめて保存
   for(const f of files){ t.photos.push(await shrink(f,PHOTO_MAX,PHOTO_Q)); }
-  input.value=""; markDirty(); renderTrees();
-  if(!t.pgeo) photosGeo(files,exs).then(g=>{ if(!g||t.pgeo||!state.trees.includes(t)) return; t.pgeo=g; autoPlace(); markDirty(); renderTrees(); }); }
-function delPhoto(i,k){ pushUndo("photo"+i); (state.trees[i].photos||[]).splice(k,1); markDirty(); renderTrees(); }
-function movePhoto(i,k,dir){ const ph=state.trees[i].photos; if(!ph) return; const j=k+dir; if(j<0||j>=ph.length) return; pushUndo("photomove"); const x=ph[k]; ph[k]=ph[j]; ph[j]=x; markDirty(); renderTrees(); }
+  input.value=""; markDirty(); renderCard(state.trees.indexOf(t));   // 取り込んでいる間に並べ替えても、その木のカードを描き直す
+  if(!t.pgeo) photosGeo(files,exs).then(g=>{ if(!g||t.pgeo||!state.trees.includes(t)) return; t.pgeo=g;
+    const others=()=>state.trees.map(x=>x===t?"":[x.mx,x.my,x.zone,x.mauto].join()).join("|"), was=others(); autoPlace(); markDirty();
+    if(others()!==was) renderTrees(); else renderCard(state.trees.indexOf(t)); }); }
+function delPhoto(i,k){ pushUndo("photo"+i); (state.trees[i].photos||[]).splice(k,1); markDirty(); renderCard(i); }
+function movePhoto(i,k,dir){ const ph=state.trees[i].photos; if(!ph) return; const j=k+dir; if(j<0||j>=ph.length) return; pushUndo("photomove"); const x=ph[k]; ph[k]=ph[j]; ph[j]=x; markDirty(); renderCard(i); }
 /* 写真の編集：ペン・マーカー・丸・矢印で書き込み、選んで動かす・回す・大きさを変える・消す、写真の回転、切り取り
    書き込みは写真の大きさに対する割合で持ち、「適用」で写真に焼き込む（適用したあとも ↶元に戻す で戻せる） */
 let edState=null, edDrag=null;
@@ -5097,7 +5122,7 @@ async function edApply(){ if(!edState) return; const sel=edState.sel, url=await 
   if(sel&&sel.fw>0.02&&sel.fh>0.02){ const img=new Image(); img.onload=function(){ const sx=sel.fx*img.width, sy=sel.fy*img.height, sw=sel.fw*img.width, sh=sel.fh*img.height;
     const cv=document.createElement("canvas"); cv.width=Math.max(1,Math.round(sw)); cv.height=Math.max(1,Math.round(sh)); cv.getContext("2d").drawImage(img,sx,sy,sw,sh,0,0,cv.width,cv.height); edCommit(cv.toDataURL("image/jpeg",0.75)); }; img.src=url; }
   else edCommit(url); }
-function edCommit(url){ if(edState.onDone){ const f=edState.onDone; edClose(); f(url); return; } state.trees[edState.i].photos[edState.k]=url; markDirty(); renderTrees(); edClose(); }
+function edCommit(url){ if(edState.onDone){ const f=edState.onDone; edClose(); f(url); return; } const ei=edState.i; state.trees[ei].photos[edState.k]=url; markDirty(); renderCard(ei); edClose(); }
 function edCancel(){ if(edState&&edState.strokes.length&&!confirm("書いた線を捨てて閉じますか？")) return; edClose(); }
 function edClose(){ document.getElementById("photoEditor").style.display="none"; document.body.style.overflow=""; if(edState&&edState.prevTool) ED.tool=edState.prevTool; edState=null; edDrag=null; }
 function upd(i,k,v){ pushUndo("upd:"+i+":"+k); const t=state.trees[i]; t[k]=v; markDirty(); if(k!=="memo") document.getElementById("saveState").textContent="保存中…";
@@ -5194,8 +5219,8 @@ function leafHTML(t,i){ const L=typeof prLeaf==="function"?prLeaf(t):(t.leaf||"d
 /* 平坦地／斜面地：樹林地の単価のように地形で分かれている工種を使うとき（緑地の案件・その工種の木）だけ出す */
 function slopeHTML(t,i){ const r=typeof prFor==="function"?prFor(t):null; if(!((r&&r.ter)||(typeof siteOf==="function"&&siteOf()==="ryokuchi"))) return "";
   return `<div class="leafsel" style="margin-top:6px"><button type="button" class="${t.slope?"":"on"}" onclick="setSlope(${i},false)">平坦地</button><button type="button" class="${t.slope?"on":""}" onclick="setSlope(${i},true)">⛰ 斜面地</button></div>`; }
-function setSlope(i,v){ const t=state.trees[i]; if(!t||!!t.slope===v) return; pushUndo("slope"+i); t.slope=v; markDirty(); if(typeof autoUp==="function") autoUp(i,false); renderTrees(); }
-function setLeaf(i,v){ const t=state.trees[i]; if(!t) return; pushUndo("leaf"+i); t.leaf=v; markDirty(); if(typeof autoUp==="function") autoUp(i,false); renderTrees(); }
+function setSlope(i,v){ const t=state.trees[i]; if(!t||!!t.slope===v) return; pushUndo("slope"+i); t.slope=v; markDirty(); if(typeof autoUp==="function") autoUp(i,false); renderCard(i); }
+function setLeaf(i,v){ const t=state.trees[i]; if(!t) return; pushUndo("leaf"+i); t.leaf=v; markDirty(); if(typeof autoUp==="function") autoUp(i,false); renderCard(i); }
 function plantFieldsHTML(t,i){
   const k=t.pk||"植栽", F=(lab,key,ph,extra)=>`<div class="fld"${extra||""}><label>${lab}</label><input class="yellow${mc(t,key)}" inputmode="decimal" value="${esc(t[key])}" oninput="upd(${i},'${key}',this.value)" placeholder="${ph}"></div>`;
   const kinds=`<div class="pkind">${PKINDS.map(v=>`<button class="tbtn ${k===v?'on':''}" onclick="setPk(${i},'${v}')">${v}</button>`).join("")}</div>`;
@@ -5224,7 +5249,7 @@ function plantFieldsHTML(t,i){
 }
 function setPk(i,v){ const t=state.trees[i]; if((t.pk||"植栽")===v) return; pushUndo("pk"+i); t.pk=v;
   if(v==="低木・地被"&&(t.unit==="本"||!t.unit)) t.unit="株"; else if(v==="土壌改良"&&(t.unit==="本"||t.unit==="株"||!t.unit)) t.unit="本"; else if((v==="植栽"||v==="植替え")&&(t.unit==="株"||!t.unit)) t.unit="本";
-  markDirty(); renderTrees(); }
+  markDirty(); renderCard(i); }
 function fieldsHTML(t,i){
   if(t.type==="plant") return plantFieldsHTML(t,i);
   if(t.type==="exterior"){
@@ -5251,7 +5276,7 @@ function setType(i,type){ var t=state.trees[i]; if(t.type===type) return; pushUn
   if(type==="exterior"){ if(t.item===undefined)t.item=""; if(t.qty===undefined)t.qty=""; if(t.unit===undefined)t.unit=""; }
   else if(type==="plant"){ const d=plantDefaults(); for(const k in d) if(t[k]===undefined) t[k]=d[k]; if(!t.qty) t.qty="1"; if(!t.unit) t.unit="本"; }
   else { if(t.species===undefined)t.species=""; if(t.h===undefined)t.h=""; if(t.c===undefined)t.c=""; if(t.work===undefined)t.work="強剪定"; if(typeof autoUp==="function") autoUp(i,false); }
-  markDirty(); renderTrees(); }
+  markDirty(); renderCard(i); }
 function setMode(m){ state.mode=m; markDirty(); syncMode();
   renderTrees();
 }
@@ -5270,6 +5295,17 @@ function renderTrees(){
   camAfterRender();
 }
 let CARD_L=[];
+/* 1枚だけ変わったとき：ほかのカードは作り直さない（80本ある案件で全部作り直すと、古い iPad では1〜2秒かかる）。
+   番号の付き方などが変わっていて1枚では済まないときは、全部描き直す */
+const cardsOf=()=>document.getElementById("trees").children;
+const sameLabels=(L,n)=>{ for(let k=0;k<n;k++) if(L[k]!==CARD_L[k]) return false; return true; };
+function afterCard(){ casePhRefresh(); renderMap(); renderPrioBar(); if(typeof updateToMap==="function") updateToMap(); camAfterRender(); }
+function renderAdded(){ const n=state.trees.length, L=noLabels(), box=document.getElementById("trees");   // いちばん下に1枚足したとき
+  if(n<2||box.children.length!==n-1||!box.children[0].classList.contains("tree")||CARD_L.length!==n-1||!sameLabels(L,n-1)) return renderTrees();
+  CARD_L=L; box.insertAdjacentHTML("beforeend",treeCardHTML(state.trees[n-1],n-1)); afterCard(); }
+function renderCard(i){ const n=state.trees.length, L=noLabels(), el=cardsOf()[i];   // i番目の中身だけ変わったとき
+  if(!state.trees[i]||!el||!el.classList.contains("tree")||cardsOf().length!==n||CARD_L.length!==n||!sameLabels(L,n)) return renderTrees();
+  el.outerHTML=treeCardHTML(state.trees[i],i); afterCard(); }
 function treeCardHTML(t,i){ return `
    <div class="tree">
      <div class="top"><div class="no ${prioOf(t)?"p"+prioOf(t):""}">${esc(CARD_L[i]||String(i+1))}</div><button class="iconbtn drag" onpointerdown="rowDown(event,${i})" title="ドラッグで並べ替え">⠿</button>
@@ -6164,10 +6200,14 @@ document.getElementById("caseDate").addEventListener("input",e=>{ state.caseDate
   const il=document.createElement("datalist"); il.id="ilist";
   il.innerHTML=ITEMS.map(s=>`<option value="${s}">`).join(""); document.body.appendChild(il);
   try{ await rebuildRecover(); }catch(e){}
-  casesIndex=(await idbGet("cases"))||[]; caseId=await idbGet("current");
-  if(!casesIndex.length){ const legacy=await idbGet("state"); if(legacy&&legacy.trees){ caseId=newId(); state=Object.assign(emptyState(),legacy); } else { caseId=newId(); state=emptyState(); } normalize(); await save(); }
-  else { if(!caseId||!casesIndex.find(c=>c.id===caseId)) caseId=casesIndex[0].id; state=(await caseGet(caseId,true))||emptyState(); normalize(); }
-  window.surveyText.setPrio(state.prioSet); syncMode(); renderTrees(); renderMap(); renderCaseBar(); updateStorage(); updUndoBtn(); camInit(); })();
+  caseLoading(true);
+  try{
+    casesIndex=(await idbGet("cases"))||[]; let cur=await idbGet("current");
+    if(!casesIndex.length){ const legacy=await idbGet("state"); caseId=newId(); state=legacy&&legacy.trees?Object.assign(emptyState(),legacy):emptyState(); normalize(); caseReady=true; await save(); }
+    else { if(!cur||!casesIndex.find(c=>c.id===cur)) cur=casesIndex[0].id; const st=await caseGet(cur,true); caseId=cur; state=st||emptyState(); normalize(); caseReady=true; }   // 番号と中身を同時に入れかえる
+  }catch(e){   // 読み込めなかったときは、空のまま使わせない（空の内容で上書きしないように）
+    caseLoading(true,"端末に保存した案件を読み込めませんでした（データは消えていません）"); const b=document.createElement("button"); b.type="button"; b.textContent="もう一度開く"; b.onclick=()=>location.reload(); document.querySelector("#caseLoad>div").appendChild(b); return; }
+  window.surveyText.setPrio(state.prioSet); syncMode(); renderTrees(); renderCaseBar(); updateStorage(); updUndoBtn(); caseLoading(false); camInit(); })();
 
 /* --- Excel書き出し（アプリ内生成） --- */
 /* ブラウザ用: 写真を枠にトリミングしてExcel(.xlsx)を端末上で生成・保存（AI不要） */
@@ -7203,7 +7243,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
   function showCase(st){
     state=st; undoStack=[]; redoStack=[]; normalize();
     try{ if(window.surveyText&&window.surveyText.setPrio) window.surveyText.setPrio(state.prioSet); }catch(e){}
-    syncMode(); renderTrees(); renderMap(); renderCaseBar(); updUndoBtn();
+    syncMode(); renderTrees(); renderCaseBar(); updUndoBtn();
   }
   // 開いている案件が、ほかの端末で新しくなっていたら取り込む（この端末で直していないときだけ）
   async function pullCurrent(){
@@ -7259,7 +7299,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
     const it=mine[0]; setStatus("☁️ 前回の案件を取り込み中…","run");
     try{ await download(it.id); }catch(e){ setStatus("☁️ 取り込めませんでした","ng"); return; }
     casesIndex=casesIndex.filter(c=>c.id!==blank.id); try{ await idbDel("case_"+blank.id); }catch(e){} delete meta[blank.id]; await idbSet("cases",casesIndex); await saveMeta();
-    caseId=it.id; await idbSet("current",it.id); const st=await caseGet(it.id,true); if(st) showCase(st); setStatus("☁️ 共有済","ok");
+    { caseReady=false; try{ const st=await caseGet(it.id,true); caseId=it.id; if(st) showCase(st); } finally{ caseReady=true; } await idbSet("current",it.id); } setStatus("☁️ 共有済","ok");
     toast("前回の案件「"+(it.name||"(無題)")+"」を開きました。ほかの自分の案件も、案件の選択に出ています"); }
 
   /* ---- もとの関数にひと手間足す ---- */
@@ -7284,13 +7324,16 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
     }
     sel.value=caseId||sel.value;
   };
+  let pulling="";
   const _switch=switchCase;
   switchCase=async function(id){
     if(id&&String(id).startsWith("cloud:")){
       const cid=id.slice(6), it=cloud.find(c=>c.id===cid)||{};
-      setStatus("☁️ 取り込み中…","run");
+      if(pulling===cid) return; pulling=cid;   // 取り込んでいる途中に、もう一度選ばれたとき
+      setStatus("☁️ 取り込み中…","run"); toast("「"+(it.name||"案件")+"」を取り込んでいます。終わったら自動で開きます");
       try{ await save(); await download(cid); const e=casesIndex.find(c=>c.id===cid); if(e) e.openedAt=Date.now(); setStatus("☁️ 共有済","ok"); }
       catch(e){ progress=""; setStatus("☁️ 取り込めませんでした","ng"); alert("「"+(it.name||"案件")+"」を取り込めませんでした。\n"+(e&&e.message||e)+"\n\n電波の届くところで、もう一度選んでください。"); renderCaseBar(); return; }
+      finally{ pulling=""; }
       return _switch(cid);
     }
     { const e=casesIndex.find(c=>c.id===id); if(e) e.openedAt=Date.now(); }
@@ -7343,6 +7386,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
     const m2=meta[id]; if(!m2||m2.dirty||!m2.ver||!cloud.some(c=>c.id===id)){ if(!silent) alert("まだ共有に送れていない変更があるので、この端末から外せません。\n電波の届くところで、少し待ってからもう一度やってください。"); return false; }
     if(id===caseId){ const next=casesIndex.filter(c=>c.id!==id).sort((a,b)=>Math.max(b.openedAt||0,b.updatedAt||0)-Math.max(a.openedAt||0,a.updatedAt||0))[0];
       if(next) await _switch(next.id); else await newCase(); }
+    if(id===caseId) return false;   // ほかの案件に切りかえられなかったときは、開いている案件を外さない
     casesIndex=casesIndex.filter(c=>c.id!==id); try{ await idbDel("case_"+id); }catch(e){} delete meta[id];
     await idbSet("cases",casesIndex); await saveMeta(); renderCaseBar(); cfRender();
     setTimeout(()=>phCleanup().then(updateStorage).catch(()=>{}),2000);
@@ -7364,7 +7408,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
   async function cfDelete(id){ const row=cfRows().find(r=>r.id===id); if(!row) return;
     if(!confirm("「"+row.name+"」を消しますか？\nこの端末からも、みんなの共有からも消えます（元に戻せません）。")) return;
     if(cloud.some(c=>c.id===id)){ try{ const r=await post({mode:"delete",id}); if(!r.ok) throw new Error(r.error); }catch(e){ alert("みんなの共有からは消せませんでした。\n"+(e&&e.message||e)); return; } }
-    if(ixOf(id)){ if(id===caseId){ const next=casesIndex.find(c=>c.id!==id); if(next) await _switch(next.id); else await newCase(); }
+    if(ixOf(id)){ if(id===caseId){ const next=casesIndex.find(c=>c.id!==id); if(next) await _switch(next.id); else await newCase(); if(id===caseId) return; }
       casesIndex=casesIndex.filter(c=>c.id!==id); try{ await idbDel("case_"+id); }catch(e){} delete meta[id]; await idbSet("cases",casesIndex); await saveMeta(); }
     cloud=cloud.filter(c=>c.id!==id); renderCaseBar(); cfRender(); toast("消しました"); }
 
@@ -7417,7 +7461,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
 
   /* ---- 起動 ---- */
   async function start(){
-    for(let i=0;i<50 && !(casesIndex&&casesIndex.length);i++) await sleep(100);   // もとの起動が終わるのを待つ
+    while(!caseReady) await sleep(100);   // 開いている案件の中身（写真も）を読み込み終わるのを待つ。一覧だけ待って始めると、空の内容を保存・共有してしまう
     await loadMeta();
     // まだ一度も共有していない案件は、送る対象にする（これまで端末にだけあった案件も、みんなの共有へ）
     let add=false; casesIndex.forEach(c=>{ if(!meta[c.id]){ meta[c.id]={ver:0,dirty:true,seq:1}; add=true; } });

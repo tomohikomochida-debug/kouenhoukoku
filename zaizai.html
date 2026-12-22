@@ -376,6 +376,7 @@
 @media (max-width:400px){ .home-btn{padding:5px 8px} .home-btn .hb-t{display:none} }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<script src="lib/app_base.js?v=1" defer></script>
 </head>
 <body>
 
@@ -732,7 +733,7 @@ function normDate(v){ if(!v) return ''; const s=String(v).trim();
   return s; }
 /* 年度（4月始まり）：1〜3月は前年の年度 */
 function fyOf(dateStr){ const s=normDate(dateStr); const y=+s.slice(0,4), mo=+s.slice(5,7); if(!y) return ''; return String(mo>=4? y : y-1); }
-function toast(m,err){const t=$('#toast');t.textContent=m;t.className='toast show'+(err?' err':'');setTimeout(()=>t.className='toast',2300);}
+function toast(m,err){const t=$('#toast');t.textContent=m;t.className='toast show'+(err?' err':'');clearTimeout(toast.tm);toast.tm=setTimeout(()=>t.className='toast',String(m).length>30?6000:2300);}
 const isContract=c=>MASTER.siteGroups[c] && !Array.isArray(MASTER.siteGroups[c]);
 
 /* ===== マスタ取得 =====
@@ -740,6 +741,9 @@ const isContract=c=>MASTER.siteGroups[c] && !Array.isArray(MASTER.siteGroups[c])
    日報アプリと同じ場所（nippou_masters）に名簿・現場を覚えるので、どちらかを開けば両方速くなる。 */
 function fetchT(url, ms){ const ac=new AbortController(); const tm=setTimeout(()=>ac.abort(), ms||20000);
   return fetch(url,{signal:ac.signal}).finally(()=>clearTimeout(tm)); }
+/* 送る（時間切れつき。電波が弱いときに待たされ続けないように） */
+function postT(url, body, ms){ const ac=new AbortController(); const tm=setTimeout(()=>ac.abort(), ms||45000);
+  return fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),signal:ac.signal}).finally(()=>clearTimeout(tm)); }
 function loadMastersFromDevice(){
   let has=false;
   try{ const m=JSON.parse(localStorage.getItem('nippou_masters')||'null');
@@ -804,7 +808,9 @@ $('#whoami').onclick=()=>{ renderNameGrid(); $('#overlay').classList.remove('hid
 const pickElems={};
 function buildChips(container,items){ container.innerHTML='';
   items.forEach(v=>{ const c=document.createElement('button'); c.className='chip'; c.type='button'; c.textContent=v; c.dataset.v=v;
-    c.onclick=()=>{ c.classList.toggle('on'); recalc(); saveDraft(); }; container.appendChild(c); }); }
+    c.onclick=()=>{ if(twice(c)) return; c.classList.toggle('on'); recalc(); saveDraft(); }; container.appendChild(c); }); }
+/* 続けて2回押したとき、選んだものがすぐ外れてしまわないように（0.35秒以内の同じボタンは1回と数える） */
+function twice(b){ const t=Date.now(), r=t-(b._tapAt||0)<350; b._tapAt=t; return r; }
 function setupPicks(){ pickElems.type=$('#pickType'); pickElems.place=$('#pickPlace'); pickElems.vehicle=$('#pickVehicle');
   buildChips(pickElems.type,TYPES); buildPlaceChips(); buildChips(pickElems.vehicle,VEHICLES); }
 function buildPlaceChips(){
@@ -813,7 +819,7 @@ function buildPlaceChips(){
     const lab=document.createElement('div'); lab.className='grp-lbl'; lab.textContent=label; c.appendChild(lab);
     const row=document.createElement('div'); row.className='pick'; c.appendChild(row);
     items.forEach(v=>{ const b=document.createElement('button'); b.className='chip'; b.type='button'; b.textContent=v; b.dataset.v=v;
-      b.onclick=()=>{ const was=b.classList.contains('on');
+      b.onclick=()=>{ if(twice(b)) return; const was=b.classList.contains('on');
         c.querySelectorAll('.chip').forEach(x=>x.classList.remove('on'));   // 1つだけ
         if(!was) b.classList.add('on');
         $('#placeOther').value='';
@@ -1063,7 +1069,7 @@ const SLIP_MAX=2000;       // 保存するときの長い辺の最大ピクセ�
 const SLIP_SRC_MAX=4096;   // 1枚だけ取り込んだとき、切り取る前に持っておく大きさ（スマホの写真はほぼそのまま。縮めすぎると切り取った後に文字がつぶれる）
 const SLIP_Q=0.82;         // 保存するときのJPEGの画質
 async function slipGet(params){ const r=await fetchT(SLIP_GAS_URL+'?'+params,30000); return r.json(); }
-async function slipPost(body){ const r=await fetch(SLIP_GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
+async function slipPost(body){ const r=await postT(SLIP_GAS_URL,body,120000);
   const d=await r.json(); if(!d.ok) throw new Error(d.error||'slip'); return d; }
 async function loadSlipList(){ if(!slipReady()) return; try{ const d=await slipGet('action=list'); if(d.ok) slipsAll=d.slips||[]; }catch(e){} }
 async function getSlipData(id){ if(slipCache[id]) return slipCache[id];
@@ -1374,7 +1380,7 @@ async function loadEditSlips(key){
     renderSlips(); }
 }
 function recKey(r){ return r.denpyo||('r'+r.rid); }
-async function fetchRecordKeys(){ const r=await fetch(GAS_URL+'?action=list'); const d=await r.json(); return d.records||[]; }
+async function fetchRecordKeys(){ const r=await fetchT(GAS_URL+'?action=list',30000); const d=await r.json(); return d.records||[]; }
 /* 新しく記録した一台のキーを探す（保存前後の一覧の差分から） */
 async function findNewKey(beforeKeys,rows){
   const recs=await fetchRecordKeys(); allRecords=recs.slice();
@@ -1772,13 +1778,25 @@ function openPreview(){
 $('#pvBack').onclick=()=>$('#modal').classList.remove('show');
 $('#btnSave').onclick=openPreview;
 
+/* 前の送信が「届いたか分からない」まま終わったとき（電波が弱く、返事が来なかった）：
+   もう一度押されたら、先に一覧を見て、もう入っていれば送らない（同じ記録が二重に入らないように） */
+let pvBusy=false, pvLast=null;   // pvLast：{ sig:送った内容, before:送る前に入っていた記録の番号（分からなければ null） }
+const pvSig=rows=>JSON.stringify(rows);
+async function findSent(rows,before){
+  const recs=await fetchRecordKeys(), g={}; recs.forEach(r=>{ const k=recKey(r); (g[k]=g[k]||[]).push(r); });
+  const line=r=>[normDate(r.date),String(r.author||'').trim(),nz(r.site),nz(r.place),nz(r.type),nz(r.vehicle),Math.round(num(r.total)),Math.round(num(r.qty))].join('|');
+  const want=rows.map(line).sort().join('\n');
+  const hit=Object.keys(g).filter(k=>!(before&&before.has(k)) && g[k].map(line).sort().join('\n')===want).sort((a,b)=>Math.max(...g[b].map(r=>num(r.rid)))-Math.max(...g[a].map(r=>num(r.rid))));
+  return hit[0]||null;
+}
 $('#pvConfirm').onclick=async()=>{
   if(GAS_URL==='PASTE_YOUR_GAS_URL_HERE'){ toast('GAS の URL を設定してください',true); return; }
+  if(pvBusy) return;   // 連打しても1回だけ
   const rows=buildRows();
   const wasEdit=!!editDenpyo;
   const slipWork=slipReady() && slipEdit.some(s=>(s.canvas&&!s.removed)||(s.id&&s.removed));
-  $('#pvConfirm').disabled=true; $('#pvConfirm').textContent='送信中…';
-  let saved=false;
+  pvBusy=true; $('#pvConfirm').disabled=$('#pvBack').disabled=$('#pvDelete').disabled=true; $('#pvConfirm').textContent='送信中…';
+  let saved=false, unsure=false;
   try{
     const ordItems=siteList().filter(s=>s.cat==='公共').map(s=>({site:s.site,contract:s.contract,order:s.order||''}));
     const orderWork=ordItems.some(x=>x.order) || !!(editKey&&ZZ_ORD.map[editKey]);
@@ -1788,9 +1806,20 @@ $('#pvConfirm').onclick=async()=>{
       dels:slipWork?slipEdit.filter(s=>s.id&&s.removed).map(s=>s.id):[],
       adds:slipWork?slipEdit.filter(s=>s.canvas&&!s.removed).map(s=>{ const c=shrinkTo(rotCanvas(s.canvas,s.rot),SLIP_MAX); return {data:c.toDataURL('image/jpeg',SLIP_Q).split(',')[1],w:c.width,h:c.height}; }):[],
       orders:orderWork?ordItems:null, at:Date.now() }:null;
-    const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
-    const d=await res.json(); if(!d.ok) throw new Error(d.error||'');
-    saved=true;
+    let d=null; const sig=pvSig(rows);
+    if(!wasEdit&&pvLast&&pvLast.sig===sig){
+      $('#pvConfirm').textContent='前の送信を確認中…';
+      const k=await findSent(rows,pvLast.before);
+      if(k&&(pvLast.before||!confirm('同じ内容の記録が、もう1件入っています（さっきの送信が届いていたようです）。\n\n「キャンセル」… もう届いているので、送らない\n「OK」… 別の一台として、もう1件記録する'))) d={ok:true,denpyo:k};
+      $('#pvConfirm').textContent='送信中…';
+    }
+    if(!d){
+      if(!wasEdit&&!(pvLast&&pvLast.sig===sig)) pvLast={sig,before:allRecords.length?new Set(allRecords.map(recKey)):null};
+      unsure=!wasEdit;
+      const res=await postT(GAS_URL,body,45000);
+      d=await res.json(); unsure=false; if(!d.ok){ pvLast=null; const er=new Error(d.error||'サーバーで断られました'); er.server=true; throw er; }
+    }
+    saved=true; pvLast=null;
     if(job){ if(!job.key&&d.denpyo) job.key=d.denpyo; await obxAdd(job); obxRun(); }   // 伝票・指示番号は端末に置いてから裏で送る（待たない）
     $('#modal').classList.remove('show'); toast((wasEdit?'更新しました':'記録しました')+(job&&job.adds.length?'（伝票は裏で送っています）':''));
     const ek=editKey;
@@ -1799,19 +1828,20 @@ $('#pvConfirm').onclick=async()=>{
     resetForm(); loadMasters().then(renderCandSuggest);
     if(wasEdit&&listReturn) backToList();   // 一覧から直したときは、一覧の同じところへ（待たない）
     if(GAS_URL.indexOf('PASTE_')!==0) refreshList();
-  }catch(e){ if(!saved) toast('電波を確認して、もう一度お試しください',true);
-  }finally{ $('#pvConfirm').disabled=false; $('#pvConfirm').textContent='記録する'; }
+  }catch(e){ if(!saved) toast(e.server?('記録できませんでした：'+e.message):unsure?'届いたか確かめられませんでした。もう一度「記録する」を押すと、届いているか確かめてから送ります（二重にはなりません）':'電波を確認して、もう一度お試しください',true);
+  }finally{ pvBusy=false; $('#pvConfirm').disabled=$('#pvBack').disabled=$('#pvDelete').disabled=false; $('#pvConfirm').textContent='記録する'; }
 };
 async function doDelete(){
-  if(!editDenpyo) return; if(!confirm('この記録（一台ぶん）を削除します。よろしいですか？')) return;
-  try{ const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-    body:JSON.stringify({mode:'delete',denpyo:editDenpyo})});
+  if(pvBusy||!editDenpyo) return; if(!confirm('この記録（一台ぶん）を削除します。よろしいですか？')) return;
+  const bs=[$('#pvDelete'),$('#btnDelete')], tx=bs.map(b=>b.textContent); pvBusy=true; bs.forEach(b=>{ b.disabled=true; b.textContent='削除しています…'; });
+  try{ const res=await postT(GAS_URL,{mode:'delete',denpyo:editDenpyo},45000);
     const d=await res.json(); if(!d.ok) throw new Error();
     if(slipReady() && editKey && slipsOfKey(editKey).length){ try{ await slipPost({mode:'removeDenpyo',denpyo:editKey}); }catch(e){} }
     const dk=editKey; $('#modal').classList.remove('show'); toast('削除しました'); resetForm();
     allRecords=allRecords.filter(r=>recKey(r)!==dk); slipsAll=slipsAll.filter(x=>x.denpyo!==dk);
     if(listReturn) backToList(); else switchTab('list'); refreshList();
   }catch(e){ toast('電波を確認して、もう一度お試しください',true); }
+  finally{ pvBusy=false; bs.forEach((b,i)=>{ b.disabled=false; b.textContent=tx[i]; }); }
 }
 $('#pvDelete').onclick=doDelete;
 $('#btnDelete').onclick=doDelete;
