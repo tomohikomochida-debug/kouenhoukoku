@@ -58,6 +58,10 @@
   .btn.primary{background:var(--leaf);color:#fff;border-color:transparent}
   .btn.danger{background:var(--danger);color:#fff;border-color:transparent}
   .btn:disabled{opacity:.4;cursor:not-allowed}
+  .runwait{opacity:.55;pointer-events:none}
+  .runwait::after{content:'　処理中…';font-weight:400}
+  .punch button.wait:disabled{opacity:.75}
+  .checking{text-align:center;font-weight:700;color:var(--leaf)}
   .linkbtn{background:none;border:none;color:var(--leaf);text-decoration:underline;padding:0;font-weight:600}
   .pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 10px;font-size:12.5px;border:1px solid var(--line);background:var(--paper);white-space:nowrap}
   .pill.ok{background:var(--leaf-soft);border-color:transparent}
@@ -274,6 +278,7 @@
   .trace .trow:first-of-type{border-top:0}.trace .tl{font-weight:700}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<script src="lib/app_base.js?v=1" defer></script>
 </head>
 <body>
 <header>
@@ -730,15 +735,26 @@ function getPos(fresh){
     navigator.geolocation.getCurrentPosition(p => fin({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy) }), () => fin(null), { enableHighAccuracy:true, timeout:6500, maximumAge: fresh ? 0 : 60000 });
   });
 }
+/** 押した瞬間にボタンの字を変え、本人確認が終わって記録するまで、出勤・退勤をもう一度押せないようにする（連打で2回記録しない） */
+function punchWait(on, type){
+  S.punching = on ? type : null;
+  document.querySelectorAll('.punch button').forEach(b => { b.disabled = !!on; if (on && b.dataset.arg === type){ b.classList.add('wait'); const s = b.querySelector('small'); if (s) s.textContent = '確認しています…'; } });
+}
 async function doPunch(type){
+  if (S.punching) return;
+  const my = S.punchNo = (S.punchNo || 0) + 1;
+  try { await doPunch0(type); } finally { if (S.punching && S.punchNo === my){ punchWait(false); render(); } }
+}
+async function doPunch0(type){
   S.confirm = null;
   const directPre = type === 'in' && !!S.direct;
   if (directPre && !(($('#site') && $('#site').value.trim()) || '')){ toast('直行する現場名を入れてください', true); const f = $('#site'); if (f) f.focus(); return; }
-  const bio = await confirmMe();
-  if (bio === 'cancel') { render(); return; }
-  const pressedAt = Date.now();
-  const site = ($('#site') && $('#site').value.trim()) || '';
+  const site = ($('#site') && $('#site').value.trim()) || '';   // 本人確認の画面が出ると入力欄が作り直されるので、先に読んでおく
   const kind = ($('#kind') && $('#kind').value) || '出勤';
+  punchWait(true, type);
+  const bio = await confirmMe();
+  if (bio === 'cancel') return;
+  const pressedAt = Date.now();
   toast('記録しています…');
   // 押した時刻で、まず端末に残して画面に出す（位置を待つあいだにアプリを閉じても消えない）
   const item = { staffId: S.me.id, clientId: uuid(), type, pressedAt, site, kind, bio, device: device(), lat: '', lng: '', acc: '' };
@@ -746,6 +762,7 @@ async function doPunch(type){
   const t = Object.assign({}, jstParts(new Date(pressedAt)));
   if (type === 'out'){ const o = openShift(S.me.id); if (o && o.date !== t.date) t.date = o.date; }   // 夜勤：昨日の出勤の退勤にする
   const k = K(S.me.id, t.date), prevDay = S.days[k], old = prevDay || { staffId:S.me.id, date:t.date, kind, brk:S.settings.break };
+  S.punching = null;   // ここまでで端末に残った。このあとの連打は「もう記録されています」の画面が受ける
   const sitePatch = type==='in' || !old.site ? { site: site || old.site } : { outSite: site && site !== old.site ? site : (old.outSite || '') };
   S.days[k] = Object.assign({}, old, type==='in' ? { in:t.time } : { out:t.time }, sitePatch, { src: old.src || '打刻', pending:true });
   render();
@@ -844,6 +861,7 @@ function render(){
   main.innerHTML = (S.busy && !S.loaded) ? '<div class="loading">読み込み中…</div>' : view();
   if (S.scrollMonth){ const el = document.getElementById('am-' + S.scrollMonth); S.scrollMonth = null; if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block:'start' }), 0); }
   layer.innerHTML = (S.edit ? editSheet() : '') + (S.day ? daySheet() : '') + (S.menu ? menuSheet() : '') + (S.code ? codeSheet() : '') + (S.pinAsk ? pinAskSheet() : '') + (S.bioOffer ? bioOfferSheet() : '') + (S.awayAsk ? awaySheet() : '') + (S.farAsk ? farSheet() : '');
+  if (RUNNING.size) markBusy();
 }
 function tabList(){
   const t = [];
@@ -873,7 +891,7 @@ function loginView(){
   const L = S.login;
   const dots = n => `<div class="pinview">${[0,1,2,3].map(i => `<span class="${i < n ? 'on' : ''}"></span>`).join('')}</div>`;
   const keypad = act => `<div class="pad">${['1','2','3','4','5','6','7','8','9','戻る','0','消す'].map(k => `<button data-act="${act}" data-arg="${k}">${k}</button>`).join('')}</div>`;
-  const err = L.err ? `<div class="err" style="text-align:center">${esc(L.err)}</div>` : '';
+  const err = L.busy ? '<div class="small checking">確かめています…</div>' : L.err ? `<div class="err" style="text-align:center">${esc(L.err)}</div>` : '';
   if (L.step === 'code'){
     return `<section class="panel login"><h2>登録コードで始める</h2>
       <div class="small muted">担当から受け取った6桁の登録コードを入れてください。</div>
@@ -900,19 +918,22 @@ function loginView(){
 async function loadNames(){ try { const d = await api('names'); lsSet(LS.names, d.names); render(); } catch(e){ S.login.err = e.message; render(); } }
 async function loginKey(k, mode){
   const L = S.login;
+  if (L.busy) return;   // 確かめている間は押しても進めない
   if (k === '戻る'){ L.step = mode === 'pk' ? 'names' : (L.step === 'newpin2' ? 'newpin' : 'code'); L.pin = ''; L.err = ''; render(); return; }
   if (k === '消す'){ L.pin = L.pin.slice(0,-1); render(); return; }
   if (L.pin.length >= 4) return;
   L.pin += k; L.err = ''; render();
   if (L.pin.length < 4) return;
   if (mode === 'pk'){
-    try { const d = await api('login', { staffId: L.who, pin: L.pin, device: device() }); afterLogin(d); }
-    catch(e){ L.pin = ''; L.err = e.message; render(); }
+    L.busy = true; render();
+    try { const d = await api('login', { staffId: L.who, pin: L.pin, device: device() }); L.busy = false; afterLogin(d); }
+    catch(e){ L.busy = false; L.pin = ''; L.err = e.message; render(); }
   } else if (L.step === 'newpin'){ L.pin1 = L.pin; L.pin = ''; L.step = 'newpin2'; render(); }
   else {
     if (L.pin !== L.pin1){ L.pin = ''; L.pin1 = ''; L.step = 'newpin'; L.err = '2回の番号が違いました。もう一度決めてください'; render(); return; }
-    try { const d = await api('enroll', { code: L.code, pin: L.pin, device: device() }); history.replaceState(null, '', location.pathname); afterLogin(d); }
-    catch(e){ L.pin = ''; L.pin1 = ''; L.step = 'code'; L.err = e.message; render(); }
+    L.busy = true; render();
+    try { const d = await api('enroll', { code: L.code, pin: L.pin, device: device() }); L.busy = false; history.replaceState(null, '', location.pathname); afterLogin(d); }
+    catch(e){ L.busy = false; L.pin = ''; L.pin1 = ''; L.step = 'code'; L.err = e.message; render(); }
   }
 }
 async function afterLogin(d){
@@ -962,8 +983,8 @@ function punchView(){
     ${S.confirm === 'in' || S.confirm === 'out' ? `<div class="banner warn"><span class="grow">今日の${S.confirm==='in'?'出勤':'退勤'}はもう ${esc(S.confirm==='in' ? d.in : outText(d))} で記録されています。押し直しはできません。まちがいのときは、理由を入れて直してください。</span><button class="btn" data-act="cancel">やめる</button><button class="btn primary" data-act="fixToday">理由を入れて直す</button></div>` : ''}
     ${wayHTML}
     <div class="punch">
-      <button class="in" data-act="punch" data-arg="in">出勤<small>${d.in ? '出勤済み' : S.direct ? '現場直行で記録' : 'タップで記録'}</small></button>
-      <button class="out" data-act="punch" data-arg="out">退勤<small>${d.out ? '退勤済み' : 'タップで記録'}</small></button>
+      <button class="in${S.punching === 'in' ? ' wait' : ''}" data-act="punch" data-arg="in"${S.punching ? ' disabled' : ''}>出勤<small>${S.punching === 'in' ? '確認しています…' : d.in ? '出勤済み' : S.direct ? '現場直行で記録' : 'タップで記録'}</small></button>
+      <button class="out${S.punching === 'out' ? ' wait' : ''}" data-act="punch" data-arg="out"${S.punching ? ' disabled' : ''}>退勤<small>${S.punching === 'out' ? '確認しています…' : d.out ? '退勤済み' : 'タップで記録'}</small></button>
     </div>
     <div class="fields">
       <label class="f">${d.in && !d.out ? '退勤する現場<span class="muted small">（出勤と違う現場で終わるときは直す）</span>' : S.direct ? '直行する現場<span class="muted small">（必須）</span>' : '現場'}<input id="site" list="siteList" value="${esc(d.in && !d.out ? (d.outSite || d.site || '') : (d.site || ''))}" placeholder="現場名（なくてもOK）"><datalist id="siteList">${S.sites.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
@@ -1598,7 +1619,7 @@ function editSheet(){
     ${S.edit.tp ? timePickHTML(d0, d) : ''}
     <label class="f">メモ（理由が「その他」のときは必須）<input id="e-memo" type="text" value="${esc(F ? F.memo : '')}" placeholder="例：携帯を事務所に忘れた"></label>
     ${S.edit.err ? `<div class="err">${esc(S.edit.err)}</div>` : ''}
-    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="editclose">やめる</button><button class="btn primary" data-act="editsave" ${S.edit.saving?'disabled':''}>保存する</button></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="editclose">やめる</button><button class="btn primary" data-act="editsave" ${S.edit.saving?'disabled':''}>${S.edit.saving?'保存しています…':'保存する'}</button></div>
   </div></div>`;
 }
 
@@ -1644,7 +1665,7 @@ function pinAskSheet(){
     <h3>暗証番号で確認します</h3>
     <div class="small muted">顔認証・指紋認証がうまくいきませんでした。暗証番号を入れてください。</div>
     <div class="pinview">${[0,1,2,3].map(i => `<span class="${i < P.pin.length ? 'on' : ''}"></span>`).join('')}</div>
-    ${P.err ? `<div class="err" style="text-align:center">${esc(P.err)}</div>` : ''}
+    ${P.busy ? '<div class="small checking">確かめています…</div>' : ''}${P.err ? `<div class="err" style="text-align:center">${esc(P.err)}</div>` : ''}
     <div class="pad">${['1','2','3','4','5','6','7','8','9','やめる','0','消す'].map(k => `<button data-act="pak" data-arg="${k}">${k}</button>`).join('')}</div>
   </div></div>`;
 }
@@ -1715,7 +1736,18 @@ function printAttendance(which){
 }
 
 /* ===================== 操作 ===================== */
-async function run(fn){ try { await fn(); } catch(e){ toast(e.message, true); } render(); }
+const RUNNING = new Set(); let actKey = '';
+async function run(fn){
+  const k = actKey; if (k && RUNNING.has(k)) return;
+  if (k) RUNNING.add(k); markBusy();
+  try { await fn(); } catch(e){ toast(e.message, true); } finally { RUNNING.delete(k); markBusy(); }
+  render();
+}
+/** 処理中のボタンに印を付ける（描き直しのあとも付け直す） */
+function markBusy(){
+  document.querySelectorAll('.runwait').forEach(b => { b.classList.remove('runwait'); b.removeAttribute('aria-busy'); });
+  RUNNING.forEach(k => { const i = k.indexOf('|'), a = k.slice(0, i), g = k.slice(i + 1); document.querySelectorAll(`[data-act="${a}"]`).forEach(b => { if ((b.dataset.arg || '') === g){ b.classList.add('runwait'); b.setAttribute('aria-busy', 'true'); } }); });
+}
 /* 時刻を選ぶ画面：くるくる（または数字）で入れたら、その時刻にする */
 document.addEventListener('change', e => { if (e.target && e.target.id === 'tp-input' && S.edit && S.edit.tp && e.target.value) tpSet(e.target.value.slice(0,5)); });
 /* 締めの確認のカレンダーを左右になでて、人を切りかえる */
@@ -1726,6 +1758,7 @@ document.addEventListener('touchend', e => { if (!swp) return; const t = e.chang
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, arg = el.dataset.arg;
+  actKey = act + '|' + (arg || '');
   const bg = { daybg:'day', editbg:'edit', menubg:'menu', codebg:'code' };
   if (bg[act]){ if (e.target === el){ S[bg[act]] = act === 'menubg' ? false : null; S.pinChange = false; render(); } return; }
   switch (act){
@@ -1761,13 +1794,13 @@ document.addEventListener('click', async e => {
     case 'npk': loginKey(arg, 'npk'); return;
     case 'codeNext': { const c = ($('#codeIn').value || '').replace(/\D/g,''); if (c.length !== 6){ S.login.err = '6桁の数字を入れてください'; render(); return; } S.login.code = c; S.login.step = 'newpin'; S.login.pin = ''; S.login.err = ''; render(); return; }
     case 'pak': {
-      const P = S.pinAsk; if (!P) return;
+      const P = S.pinAsk; if (!P || P.busy) return;
       if (arg === 'やめる'){ S.pinAsk = null; P.resolve('cancel'); render(); return; }
       if (arg === '消す'){ P.pin = P.pin.slice(0,-1); render(); return; }
-      if (P.pin.length >= 4) return; P.pin += arg; P.err = ''; render();
+      if (P.pin.length >= 4) return; P.pin += arg; P.err = ''; P.busy = P.pin.length === 4; render();
       if (P.pin.length === 4){
         try { await api('verifyPin', { pin: P.pin }, 15000); S.pinAsk = null; P.resolve('pin'); }
-        catch(e){ if (e.network){ S.pinAsk = null; P.resolve('unverified'); toast('電波がないので、本人確認なしで記録します', true); } else { P.pin = ''; P.err = e.message; } }
+        catch(e){ if (e.network){ S.pinAsk = null; P.resolve('unverified'); toast('電波がないので、本人確認なしで記録します', true); } else { P.pin = ''; P.err = e.message; P.busy = false; } }
         render();
       }
       return;
@@ -1919,7 +1952,7 @@ window.addEventListener('pageshow', e => { if (e.persisted && S.token) flushQueu
 
 /* ===================== 起動 ===================== */
 // 電波がなくても開けるように、このページを端末に保存しておく（tc_sw.js）
-if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('tc_sw.js', { scope: './timecard' }).catch(() => {}); } catch(e){} }
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('tc_sw.js', { scope: './timecard', updateViaCache: 'none' }).catch(() => {}); } catch(e){} }
 (async function boot(){
   const m = location.hash.match(/enroll=([A-Za-z0-9]{6,40})/);
   if (m){ S.login = { step:'newpin', who:null, pin:'', pin1:'', code:m[1], err:'' }; S.token = null; S.me = null; }

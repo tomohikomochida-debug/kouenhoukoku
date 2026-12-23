@@ -126,6 +126,19 @@
     border-radius:8px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}
   .draft .d-x{border:none;background:none;color:var(--bark);font-size:18px;cursor:pointer;line-height:1}
 
+  /* 送信待ち */
+  .obx{background:#fff7ea;border:1px solid var(--tape);border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:13px;line-height:1.6}
+  .obx .t{display:flex;align-items:center;gap:10px;font-weight:700}
+  .obx .t span{flex:1}
+  .obx button{border:1px solid var(--leaf);background:#fff;color:var(--leaf);border-radius:8px;padding:9px 12px;font-size:13px;font-weight:700;font-family:inherit;white-space:nowrap}
+  .obx button:disabled{opacity:.55}
+  .obx .i{display:flex;align-items:center;gap:8px;border-top:1px dashed var(--line);margin-top:7px;padding-top:7px}
+  .obx .i span{flex:1}
+  .obx .i.err{color:var(--danger)}
+  .obx .i button{border-color:var(--danger);color:var(--danger);padding:6px 10px}
+  .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:90;background:var(--ink);color:#fff;border-radius:10px;padding:11px 18px;font-size:14px;font-weight:600;max-width:90vw;width:max-content;opacity:0;pointer-events:none;transition:opacity .2s}
+  .toast.show{opacity:1}
+
   /* 一覧 */
   .list-bar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
   .list-bar .ttl{font-size:16px;font-weight:800;color:var(--leaf)}
@@ -158,6 +171,7 @@
 @media (max-width:520px){ .hd-left .brand .mark{display:none} }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<script src="lib/app_base.js?v=1" defer></script>
 </head>
 <body>
 
@@ -183,6 +197,8 @@
 </header>
 
 <main>
+  <!-- 送信待ち（電波が届かず、まだ会社に送れていない記録） -->
+  <div class="obx" id="obx" hidden></div>
   <!-- ========== 入力画面 ========== -->
   <section class="screen on" id="screenInput">
 
@@ -292,6 +308,8 @@
   </div>
 </div>
 
+<div class="toast" id="toast" role="status"></div>
+
 <script>
 const GAS_URL='https://script.google.com/macros/s/AKfycbz2iP9eN-79vKTgOvfY6_Vd9rJZ9IMuz4ILkrxE79Muqq0pvTZAAhBG3cMXpZV6ZU1-/exec';
 
@@ -338,8 +356,10 @@ async function loadRoster(){
     const before=JSON.stringify(ROSTER);
     fetchRoster().then(ok=>{ if(ok && JSON.stringify(ROSTER)!==before){ buildOverlay(); buildDriverChips(); } });
   }else{
-    await fetchRoster();   // 初回だけは待つ
+    // 初回だけは待つ。ただし電波が弱いときは2.5秒で控えの名簿を出し、最新が届いたら入れかえる
+    const got=fetchRoster(), first=await Promise.race([got.then(()=>true), new Promise(r=>setTimeout(()=>r(false),2500))]);
     addCustomDrivers();
+    if(!first) got.then(ok=>{ if(ok){ buildOverlay(); buildDriverChips(); } });
   }
 }
 
@@ -399,6 +419,9 @@ function setNow(){
 }
 
 /* ===== チップ群 ===== */
+/* 続けて2回押したとき、選んだものがすぐ外れてしまわないように（0.35秒以内の同じボタンは1回と数える） */
+let tgKey='', tgAt=0;
+function twice(k){ const t=Date.now(), r=(k===tgKey && t-tgAt<350); tgKey=k; tgAt=t; return r; }
 function buildTimingChips(){
   const c=document.getElementById('timingChips'); c.innerHTML='';
   TIMINGS.forEach(t=>{ const b=document.createElement('button');
@@ -410,7 +433,7 @@ function buildDriverChips(){
   const c=document.getElementById('driverChips'); c.innerHTML='';
   ROSTER.forEach(n=>{ const b=document.createElement('button');
     b.className='chip'+(state.drivers.includes(n)?' on':''); b.textContent=n;
-    b.onclick=()=>{ const i=state.drivers.indexOf(n); if(i<0)state.drivers.push(n); else state.drivers.splice(i,1);
+    b.onclick=()=>{ if(twice('d:'+n)) return; const i=state.drivers.indexOf(n); if(i<0)state.drivers.push(n); else state.drivers.splice(i,1);
       b.classList.toggle('on'); buildVehicleRows(); updateSummary(); saveDraft(); };
     c.appendChild(b); });
 }
@@ -436,7 +459,7 @@ function buildVehicleRows(){
     const c=document.createElement('div'); c.className='chips';
     VEHICLES.forEach(v=>{ const b=document.createElement('button');
       b.className='chip'+(cur===v?' on':''); b.textContent=v;
-      b.onclick=()=>{ state.vehicles[n]=(state.vehicles[n]===v?'':v); buildVehicleRows(); saveDraft(); };
+      b.onclick=()=>{ if(twice('v:'+n+':'+v)) return; state.vehicles[n]=(state.vehicles[n]===v?'':v); buildVehicleRows(); saveDraft(); };
       c.appendChild(b); });
     row.appendChild(c); box.appendChild(row);
   });
@@ -553,8 +576,10 @@ document.getElementById('save').onclick=()=>{
 };
 document.getElementById('cancelSave').onclick=()=>document.getElementById('modal').classList.remove('show');
 
+let saving=false;
 document.getElementById('confirmSave').onclick=async()=>{
-  const btn=document.getElementById('confirmSave'); btn.disabled=true; btn.textContent='記録中…';
+  if(saving) return; saving=true;   // 連打しても1回だけ
+  const btn=document.getElementById('confirmSave'), back=document.getElementById('cancelSave'); btn.disabled=back.disabled=true; btn.textContent='記録中…';
   const row={
     checker:toReal(checker), when:whenStr(), timing:state.timing,
     drivers:state.drivers.map(toReal).join('\n'),
@@ -566,18 +591,60 @@ document.getElementById('confirmSave').onclick=async()=>{
     other:document.getElementById('other').value
   };
   try{
-    const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body:JSON.stringify({app:'alcohol',row,submitId:(state.submitId=state.submitId||newSubmitId())})});
-    const j=await res.json();
-    if(!j.ok||!(j.no||j.duplicate)) throw new Error(j.error||'save failed');
-    state.submitId=null; clearDraft(); resetForm();
-    document.getElementById('modal').classList.remove('show');
-    alert('記録しました。');
-  }catch(e){
-    alert('通信エラーで記録できませんでした。電波を確認して、もう一度お試しください。\n（書きかけは残っています）');
-  }
-  btn.disabled=false; btn.textContent='記録する';
+    // 1) まず端末に残す（送信番号つき。同じ番号は何度送っても1回だけ記録される）。これで電波が切れても消えない
+    const item={ id:(state.submitId=state.submitId||newSubmitId()), row, at:Date.now(), tries:0, err:'', ng:false };
+    const stored=obxSet(obxAll().filter(x=>x.id!==item.id).concat(item));
+    const done=()=>{ state.submitId=null; clearDraft(); resetForm(); document.getElementById('modal').classList.remove('show'); };
+    // 2) 送る。長引くときは5秒で画面を返し、送信は裏で続ける
+    const sending=obxSend(item);
+    const st=stored?await Promise.race([sending, new Promise(r=>setTimeout(()=>r('slow'),5000))]):await sending;
+    if(st==='ok'){ done(); alert('記録しました。'); }
+    else if(st==='ng'){ const why=item.err; obxSet(obxAll().filter(x=>x.id!==item.id)); state.submitId=null;
+      alert('記録できませんでした：'+why+'\n（入力した内容は残っています）'); }
+    else if(stored){ done();
+      alert('電波が弱いため、この記録はこの端末に「送信待ち」で残しました。\n電波が戻ったら自動で送ります（書いた日時のまま記録されます）。\n上に出る「送信待ち」が消えたら、会社に届いています。');
+      sending.then(x=>{ if(x==='ok') toast('送信待ちの記録が会社に届きました'); }); }
+    else alert('通信エラーで記録できませんでした。電波を確認して、もう一度お試しください。\n（書きかけは残っています）');
+  }finally{ btn.disabled=back.disabled=false; btn.textContent='記録する'; saving=false; obxDraw(); }
 };
+
+/* ===== 送信待ち：送れなかった記録を端末に残し、電波が戻ったとき・アプリを開いたとき・1分ごとに自動で送る ===== */
+const OBX='alcohol_outbox', obxNow=new Set();
+function obxAll(){ try{ const a=JSON.parse(localStorage.getItem(OBX)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function obxSet(a){ try{ localStorage.setItem(OBX,JSON.stringify(a)); return true; }catch(e){ return false; } }
+/* 1件送る。'ok'＝届いた（または前に届いていた）／'ng'＝会社側で断られた／'net'＝電波が届かない */
+async function obxSend(item){
+  if(obxNow.has(item.id)) return 'net';
+  obxNow.add(item.id); const ac=new AbortController(), tm=setTimeout(()=>ac.abort(),45000); let j=null;
+  try{
+    const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({app:'alcohol',row:item.row,submitId:item.id}),signal:ac.signal});
+    j=await res.json();
+  }catch(e){ j=null; }
+  finally{ clearTimeout(tm); obxNow.delete(item.id); }
+  let st='net';
+  if(j&&j.ok&&(j.no||j.duplicate)){ st='ok'; obxSet(obxAll().filter(x=>x.id!==item.id)); }
+  else{ item.tries++; if(j){ st='ng'; item.ng=true; item.err=String(j.error||'不明なエラー'); }
+    obxSet(obxAll().map(x=>x.id===item.id?item:x)); }
+  obxDraw(); return st;
+}
+async function obxFlush(manual){
+  let sent=0, bad=false;
+  for(const it of obxAll()){ if((it.ng&&!manual)||obxNow.has(it.id)) continue; const st=await obxSend(it); if(st==='ok') sent++; else if(st==='net'){ bad=true; break; } }
+  if(sent) toast('送信待ちの記録 '+sent+'件が会社に届きました'); else if(manual&&bad) toast('まだ電波が届かないようです。戻ったら自動で送ります');
+}
+function obxDraw(){
+  const box=document.getElementById('obx'), a=obxAll().filter(x=>!(saving&&obxNow.has(x.id))); box.hidden=!a.length; if(!a.length){ box.innerHTML=''; return; }
+  box.innerHTML='<div class="t"><span>📤 まだ会社に届いていない記録が '+a.length+'件あります</span><button type="button" id="obxGo">今すぐ送る</button></div>'+
+    a.map(x=>'<div class="i'+(x.ng?' err':'')+'"><span>'+esc(x.row.when)+'（'+esc(x.row.timing)+'）'+esc(dispNames(x.row.drivers))+(x.ng?'<br>送れませんでした：'+esc(x.err):'')+'</span>'+(x.ng?'<button type="button" data-del="'+esc(x.id)+'">消す</button>':'')+'</div>').join('');
+  document.getElementById('obxGo').onclick=async function(){ this.disabled=true; this.textContent='送っています…'; await obxFlush(true); obxDraw(); };
+  box.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ if(confirm('この記録を送らずに消します。よろしいですか？\n（消すと元に戻せません）')){ obxSet(obxAll().filter(x=>x.id!==b.dataset.del)); obxDraw(); } });
+}
+function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast.tm); toast.tm=setTimeout(()=>t.classList.remove('show'),4000); }
+window.addEventListener('online',()=>obxFlush());
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') obxFlush(); });
+setInterval(()=>{ if(obxAll().length) obxFlush(); },60000);
+obxDraw(); setTimeout(()=>obxFlush(),1500);
 function newSubmitId(){ return 'alc-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8); }
 function resetForm(){
   state.timing='業務前'; state.drivers=[]; state.vehicles={}; state.detector='使った'; state.result='無';
@@ -608,7 +675,7 @@ function showList(){
 }
 async function loadList(){
   const body=document.getElementById('listBody');
-  body.innerHTML='<div class="loading">読み込み中…</div>';
+  if(listCache.length) renderList(listCache); else body.innerHTML='<div class="loading">読み込み中…</div>';   // 前に読んだ分があればすぐ出し、最新は裏で取る
   try{
     const ac=new AbortController(); const tm=setTimeout(()=>ac.abort(),25000);
     let j; try{ const res=await fetch(GAS_URL+'?action=alcohol_list&limit=120&_='+Date.now(),{signal:ac.signal,cache:'no-store'}); j=await res.json(); }finally{ clearTimeout(tm); }
@@ -616,7 +683,8 @@ async function loadList(){
     listCache=j.records||[];
     renderList(listCache);
   }catch(e){
-    body.innerHTML='<div class="empty">読み込みに失敗しました。<br>電波を確認して、もう一度お試しください。</div>';
+    if(listCache.length) toast('最新の一覧を取れませんでした（前に読んだ内容を出しています）');
+    else body.innerHTML='<div class="empty">読み込みに失敗しました。<br>電波を確認して、もう一度お試しください。</div>';
   }
 }
 function renderList(records){
