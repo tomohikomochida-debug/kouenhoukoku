@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>端末の中のカルテを調べる</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F6F5F0;color:#22231F;font:16px/1.6 -apple-system,"Hiragino Sans","Yu Gothic",sans-serif;-webkit-text-size-adjust:100%}
+.bar{background:#214A37;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;gap:12px}
+.bar a{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.4);border-radius:10px;padding:8px 14px;white-space:nowrap}
+.bar h1{font-size:17px;margin:0}
+main{max-width:720px;margin:0 auto;padding:14px 14px calc(40px + env(safe-area-inset-bottom))}
+.card{background:#fff;border:1px solid #DCD9D0;border-radius:12px;padding:14px;margin-bottom:12px}
+.safe{background:#EAF3EC;border-color:#B9D3C0}
+.btn{display:block;width:100%;min-height:52px;border:0;border-radius:12px;background:#214A37;color:#fff;font-family:inherit;font-size:17px;font-weight:700;line-height:1.3;padding:12px;margin-top:10px}
+.btn.sub{background:#fff;color:#214A37;border:1.5px solid #214A37}
+.btn:disabled{opacity:.5}
+.btn:active{filter:brightness(.88)}
+h2{font-size:16px;margin:0 0 8px}
+.t{border-top:1px solid #E7E4DB;padding:10px 0}
+.t:first-of-type{border-top:0}
+.t b{font-size:16px}
+.s{font-size:14px;color:#5B5750}
+.hit{background:#FFF4D6;border-radius:6px;padding:0 6px}
+.err{background:#FBE9E4;border-color:#E3B4A6}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="bar"><a href="index.html">‹ もどる</a><h1>端末の中のカルテを調べる</h1></div>
+<main>
+  <div class="card safe">見るだけのページです。記録を<b>変えない・消さない・同期しない</b>ので、安心して開けます。</div>
+  <div id="msg" class="card">調べています…</div>
+  <div id="res" class="hide">
+    <div class="card"><h2 id="cnt"></h2>
+      <button class="btn" id="all">全部をファイルに読み出す</button>
+      <button class="btn hide" id="save">ファイルを保存する</button>
+      <div id="prog" class="s"></div>
+    </div>
+    <div class="card"><h2>カルテ</h2><div id="list"></div></div>
+    <div class="card hide" id="gomiBox"><h2>ゴミ箱に入っているカルテ</h2><div id="gomi"></div></div>
+  </div>
+  <div class="card" id="other"><h2 id="oTitle"></h2><div class="s">記録は、アドレスごと・入口ごとに別々に入っています。こちらも調べてください。</div><a class="btn sub" id="oLink" style="text-align:center;text-decoration:none"></a></div>
+  <div class="s" id="where"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s), NEW = /pages\.dev$/.test(location.hostname);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const day = n => { if (!n) return '不明'; const d = new Date(n), p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const TYPE = { gaikan: '外観診断（様式3）', tk_fukyu: 'レジ・腐朽診断（様式10）', tk_nekabu: 'レジ・根株診断（様式11）', tk_follow: 'フォローアップ', kw_gaikan: '川崎市 外観診断', kw_kasen: '川崎河川 外観診断' };
+const isRegi = t => /fukyu|nekabu/.test(t.typeId || ''); // レジの様式は欄の場所がちがう
+const info = t => { const v = t.v || {}, r = isRegi(t); return { sp: (r ? v.T5 : v.E5) || v.E5 || v.T5 || '樹種なし', site: (r ? v.F4 : v.G3) || t.site || '', no: (r ? v.F5 : v.G4) || '', date: (r ? v.AJ4 : v.AL3) || '', proj: t.proj || '案件なし' }; };
+const isHit = t => /六郷|ケヤキ|けやき|欅|タブノキ/.test(JSON.stringify(t.v || {}) + (t.proj || '') + (t.site || ''));
+const fail = m => { const x = $('#msg'); x.classList.add('err'); x.classList.remove('hide'); x.textContent = m; };
+
+// 読むだけで開く。記録がない端末では、新しい入れ物を作らずに終わる
+function openDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('jumoku_karte'); let none = false;
+    r.onupgradeneeded = () => { none = true; r.transaction.abort(); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = e => { e.preventDefault(); none ? res(null) : rej(r.error); };
+    r.onblocked = () => rej(new Error('ほかの画面で開いています。閉じてからもう一度開いてください'));
+  });
+}
+let db, trees = [], gomi = [], file = null;
+const read = (store, fn) => new Promise((res, rej) => { if (!db.objectStoreNames.contains(store)) return res(undefined); const q = fn(db.transaction(store, 'readonly').objectStore(store)); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+const photoIds = t => [...new Set([...(t.photos || []), ...((t.scratch || {}).pages || []), ...((t.scratch || {}).sheets || []), ...(t.delPhotos || [])].flatMap(p => [p.id, p.orig]).filter(Boolean))];
+const toUrl = b => new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => rej(f.error); f.readAsDataURL(b); });
+
+async function build(list, name) {
+  const btns = document.querySelectorAll('button'); btns.forEach(b => b.disabled = true); $('#save').classList.add('hide'); file = null;
+  try {
+    const inGomi = new Set(gomi.map(x => x.id)), ids = [...new Set(list.flatMap(photoIds))], parts = []; let n = 0, lost = 0;
+    const live = list.filter(t => !inGomi.has(t.id)), dead = gomi.filter(x => list.some(t => t.id === x.id));
+    parts.push('{"app":"jumoku_karte","version":2,"saved":' + JSON.stringify(new Date().toISOString()) + ',"from":' + JSON.stringify(location.href) + ',"trees":' + JSON.stringify(live) + ',"trash":' + JSON.stringify(dead) + ',"types":[],"photos":{');
+    for (const id of ids) {
+      const p = await read('photos', s => s.get(id)); $('#prog').textContent = `写真を読んでいます… ${++n} / ${ids.length}枚`;
+      if (!p || !p.blob) { lost++; continue; }
+      parts.push((parts.length > 1 ? ',' : '') + JSON.stringify(id) + ':' + JSON.stringify(await toUrl(p.blob)));
+    }
+    parts.push('}}');
+    const d = day(Date.now()).replace(/[-:]/g, '').replace(' ', '_');
+    file = new File(parts, `樹木カルテ_読み出し_${name}_${NEW ? '新' : '旧'}アドレス_${d}.json`, { type: 'application/json' });
+    $('#prog').textContent = `読み出しました（カルテ${list.length}枚・写真${n - lost}枚・${(file.size / 1048576).toFixed(1)}MB）。下のボタンで保存してください。`;
+    $('#save').classList.remove('hide'); $('#save').scrollIntoView({ block: 'center' });
+  } catch (e) { $('#prog').textContent = ''; fail('読み出せませんでした：' + (e && e.message || e)); }
+  btns.forEach(b => b.disabled = false);
+}
+$('#save').onclick = async () => {
+  if (!file) return;
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } }
+  catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+function row(t, at) {
+  const i = info(t), d = el('div', null, 't'), h = el('div'); h.append(el('b', `${i.sp}${i.no ? '　No.' + i.no : ''}`, isHit(t) ? 'hit' : ''));
+  d.append(h, el('div', TYPE[t.typeId] || '取り込んだ様式', 's'), el('div', `案件：${i.proj}　路線：${i.site || 'なし'}`, 's'), el('div', `診断日：${i.date || 'なし'}　写真・図：${(t.photos || []).length}枚`, 's'), el('div', `最後に直した日時：${day(t.updated)}${at ? '　消した日時：' + day(at) : ''}`, 's'));
+  const b = el('button', 'この1枚だけ読み出す', 'btn sub'); b.onclick = () => build([t], String(i.sp).replace(/[\\/:*?"<>|\s]/g, '')); d.append(b); return d;
+}
+(async () => {
+  $('#oTitle').textContent = NEW ? '前のアドレスのほうも調べる' : '新しいアドレスのほうも調べる';
+  $('#oLink').textContent = NEW ? '前のアドレス（社内アプリの中）を調べる' : '新しいアドレス（樹木診断）を調べる';
+  $('#oLink').href = NEW ? 'https://tomohikomochida-debug.github.io/kouenhoukoku/kiroku.html' : 'https://jumoku-shindan.pages.dev/kiroku.html';
+  $('#where').textContent = `いま調べている所：${NEW ? '新しいアドレス' : '前のアドレス'}・${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'ホーム画面のアイコンから' : 'ブラウザから'}`;
+  try {
+    db = await openDb();
+    if (db) { trees = (await read('trees', s => s.getAll())) || []; gomi = (await read('trash', s => s.getAll())) || []; }
+    if (!trees.length && !gomi.length) { $('#msg').textContent = 'この入口には、カルテの記録はありませんでした。'; return; }
+    const sort = (a, b) => isHit(b) - isHit(a) || (b.updated || 0) - (a.updated || 0);
+    $('#msg').classList.add('hide'); $('#res').classList.remove('hide');
+    $('#cnt').textContent = `カルテ ${trees.length}枚${gomi.length ? `・ゴミ箱 ${gomi.length}枚` : ''}が見つかりました`;
+    if (trees.length) $('#list').append(...trees.slice().sort(sort).map(t => row(t))); else $('#list').textContent = 'なし';
+    if (gomi.length) { $('#gomiBox').classList.remove('hide'); $('#gomi').append(...gomi.filter(x => x.tree).sort((a, b) => sort(a.tree, b.tree)).map(x => row(x.tree, x.at))); }
+    $('#all').onclick = () => build([...trees, ...gomi.filter(x => x.tree).map(x => x.tree)], '全部');
+  } catch (e) { fail('調べられませんでした：' + (e && e.message || e)); }
+})();
+</script>
+</body>
+</html>
