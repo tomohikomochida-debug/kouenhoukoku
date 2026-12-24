@@ -5084,7 +5084,7 @@ function workStat(siteId,key,kai,fy){
   const R=wRows().filter(x=>x.s===sid&&x.k===k&&(job||x.fy===Number(fy)));
   return { n:its.length, done, part, photos:shSum(R,()=>true), last:shLast(R,()=>true), rec, its };
 }
-function statTag(w){ return w.n?(w.done>=w.n?'<span class="wSt done">済</span>':w.done+w.part>0||w.photos?'<span class="wSt now">作業中</span>':'<span class="wSt">まだ</span>'):w.photos?`<span class="wSt now">写真 ${w.photos}枚</span>`:'<span class="wSt">まだ</span>'; }
+function statTag(w){ return w.n?(w.done>=w.n?'<span class="wSt done">済</span>':w.done+w.part>0||w.photos?'<span class="wSt now">作業中</span>':'<span class="wSt">写真なし</span>'):w.photos?`<span class="wSt now">写真 ${w.photos}枚</span>`:'<span class="wSt">写真なし</span>'; }
 function statSub(w){ return [w.n?(w.done?`${w.n}本中 ${w.done}本 済`:`${w.n}本`):'', w.last?'最後の撮影 '+w.last.slice(0,10):''].filter(Boolean).join('　'); }
 function workLabel(s,key,kai){ const j=jobOf(key), k=kaiById(j||kai);
   if(j) return [s.kind==='マンション'?'別見積の工事':'単発の工事', k&&k.name!==s.name?k.name:''].filter(Boolean).join('　');
@@ -5288,7 +5288,7 @@ function drawBukken(){
   loadKoutei().then(ch=>{ if(ch&&$('#bukken').classList.contains('active')&&WK.s===s) drawBukken(); });
   $('#bkBody').innerHTML=(years.length>1?`<div class="wChips pill" style="margin-bottom:8px">${years.map(y=>`<button data-y="${y}" class="${y===fy?'on':''}">${y}年度</button>`).join('')}</div>`:'')
     +ktNowHTML(s,fy)+(yr?`<div class="wH"><span>年間管理</span><div class="wSeg">${[['season','春夏秋冬'],['three','年3回'],['free','自由']].map(([v,l])=>`<button data-w="${v}" class="${v===way?'on':''}">${l}</button>`).join('')}</div></div>
-      <div class="wBox">${T.map(t=>{ const k=reg.find(x=>x.name===t[0]); return k?kr(k):`<button class="wRow" data-t="${esc(t[0])}"><span class="b"><span class="t">${esc(t[0])}</span><span class="s" style="display:block">${esc([t[1],t[2].includes(mon)&&fy===fyOf()?'いまの時期':''].filter(Boolean).join('　'))}${inT(t)}</span></span><span class="wSt">まだ</span></button>`; }).join('')}${others.map(kr).join('')}${days.map(kr).join('')}${looseRow}${!T.length&&!others.length&&!days.length&&!looseRow?'<div class="wRow"><span class="s">まだありません。下の「＋ 新しい作業」から足せます</span></div>':''}</div>`:'')
+      <div class="wBox">${T.map(t=>{ const k=reg.find(x=>x.name===t[0]); return k?kr(k):`<button class="wRow" data-t="${esc(t[0])}"><span class="b"><span class="t">${esc(t[0])}</span><span class="s" style="display:block">${esc([t[1],t[2].includes(mon)&&fy===fyOf()?'いまの時期':''].filter(Boolean).join('　'))}${inT(t)}</span></span><span class="wSt">写真なし</span></button>`; }).join('')}${others.map(kr).join('')}${days.map(kr).join('')}${looseRow}${!T.length&&!others.length&&!days.length&&!looseRow?'<div class="wRow"><span class="s">まだありません。下の「＋ 新しい作業」から足せます</span></div>':''}</div>`:'')
     +`<div class="wH"><span>${man?'別見積の工事':'工事'}</span></div>`+(jobs.length?`<div class="wBox job">${jobs.map(j=>jobRow(s,j)).join('')}</div>`:`<div class="wNote">${man?'年間管理とは別に見積を出した工事は、ここに分けて入ります。':'まだありません。下の「＋ 新しい作業」から始めます。'}</div>`)
     +(!yr&&looseRow?`<div class="wBox" style="margin-top:10px">${looseRow}</div>`:'')
     +(yr||looseRow?`<button class="wRow" id="bkSet" style="background:none;padding:14px 4px;margin-top:8px"><span class="b"><span class="t" style="font-weight:500">${yr?'年間管理':'この現場'}の設定（黒板・撮り方・出力）</span></span>${AR}</button>`:'');
@@ -5521,7 +5521,7 @@ function kwOf(kaiId,name){ const o={}, add=(kn,st,n)=>{ if(String(kn||'').replac
 function ktStat(s,fy,r){ const key=infoKey(s,fy), inf=infos[key]||{}, st=inf.stages&&inf.stages.length?inf.stages:STAGES, d=((inf.opts||{}).wdone||{})[r.k], ks=yearKais(s,fy).filter(k=>(k.works||[]).some(w=>w.k===r.k)), t=isoDay();
   let n=0, full=false; ks.forEach(k=>{ const o=kwOf(k.id,r.item); n+=Object.values(o).reduce((a,b)=>a+b,0); if(st.every(x=>o[x])) full=true; });
   return { kai:ks[ks.length-1]||null, n, by:d||'', done:!!d||!!r.done||full, now:!!r.from&&r.from<=t&&t<=r.to, later:!!r.from&&t<r.from }; }
-const ktTag=o=>o.done?'<span class="wSt done">済</span>':o.n?`<span class="wSt now">写真 ${o.n}枚</span>`:o.kai?'<span class="wSt now">撮る予定</span>':'<span class="wSt">まだ</span>';
+const ktTag=o=>o.done?'<span class="wSt done">済</span>':o.n?`<span class="wSt now">写真 ${o.n}枚</span>`:o.kai?'<span class="wSt now">撮る予定</span>':'<span class="wSt">写真なし</span>';
 const mdj=d=>Number(d.slice(5,7))+'月'+(Number(d.slice(8))<=10?'上旬':Number(d.slice(8))<=20?'中旬':'下旬');
 /* 工程表の版：old＝期間が切れている、soon＝60日以内に切れる、none＝工程表がない、ok＝使える（「このまま使う」は、その日から1年） */
 function kbState(b){ const t=isoDay(), a=ktShift(t,-1), d=new Date(); d.setDate(d.getDate()+60); if(b.ok&&b.ok>a) return 'ok'; if(b.none) return 'none'; if(!b.end||b.end<t) return 'old'; return b.end<=isoDay(d)?'soon':'ok'; }
