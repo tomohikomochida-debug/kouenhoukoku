@@ -57,10 +57,10 @@ var SHEETS = {
   chosaDocs: { name: '現場調査の設計書', head: ['id', 'name', 'fileId', 'mime', 'size', 'book', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 単価のもとにした設計書（ファイルは「現場調査データ ＞ 設計書」）
   parkHist:  { name: '公園報告の履歴', head: ['hid', 'id', 'atMs', 'at', 'by', 'figures', 'fileId', 'img', 'map', 'size', 'ver', 'note'] },   // 前の版（30分に1回・人が変わったとき・戻す前）。画像は別ファイル（img/map＝その目印）で、同じ画像は1つだけ
   parks:     { name: '公園報告',     head: ['id', 'park', 'contract', 'order', 'date', 'figures', 'fileId', 'size', 'ver', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'genzai'] },   // 中身（図面・図形）は Drive の「公園報告データ」に1件1ファイルで置く。genzai＝発生材に使った残材処分の記録（JSON）
-  shashinItems:  { name: '工事写真の撮影項目', head: ['itemId', 'siteId', 'cat', 'name', 'jushu', 'kikaku', 'memo', 'lat', 'lng', 'src', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'kind', 'no', 'parkRec', 'parkFid', 'px', 'py', 'kai', 'done', 'doneBy', 'doneAt'] },   // 地図に置いた点（公園報告の図面の木なら、その記録と木の目印・図面上の位置も）。（樹木・除草・補修など）。現場マスタの現場IDでつなぐ
+  shashinItems:  { name: '工事写真の撮影項目', head: ['itemId', 'siteId', 'cat', 'name', 'jushu', 'kikaku', 'memo', 'lat', 'lng', 'src', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'kind', 'no', 'parkRec', 'parkFid', 'px', 'py', 'kai', 'done', 'doneBy', 'doneAt', 'doneKai'] },   // 地図に置いた点（公園報告の図面の木なら、その記録と木の目印・図面上の位置も）。（樹木・除草・補修など）。現場マスタの現場IDでつなぐ
   shashinZumen:  { name: '工事写真の図面', head: ['zid', 'siteId', 'name', 'n', 'fileId', 'size', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 番号つきの木の図面（位置図の画像＋木の番号・位置）。中身は Drive の「工事写真の図面」
   shashinInfo:   { name: '工事写真の案件情報', head: ['key', 'type', 'contract', 'fy', 'siteId', 'koji', 'orderer', 'sekosha', 'start', 'end', 'tpl', 'memo', 'by', 'at', 'updatedBy', 'updatedAt', 'stages', 'koshuList', 'opts'] },
-  shashinKai:     { name: '工事写真の回', head: ['kaiId', 'scope', 'fy', 'name', 'order', 'start', 'rec', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 回（指示・作業期間）。委託は委託ごと（C|委託名）、そのほかは現場ごと（S|現場ID）。年度ごと
+  shashinKai:     { name: '工事写真の回', head: ['kaiId', 'scope', 'fy', 'name', 'order', 'start', 'rec', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'type', 'src', 'sites'] },   // 回（指示・作業期間）。type：''＝年間の回、day＝1日だけ、job＝別見積・単発の工事（scope は S|現場ID。工事名・図面は案件情報の K|回ID に持つ）。src＝もとの現場調査の案件ID、sites＝その指示で作業する公園の現場ID（,区切り）。委託は委託ごと（C|委託名）、そのほかは現場ごと（S|現場ID）。年度ごと
   shashinBoards:  { name: '工事写真の黒板', head: ['boardId', 'name', 'rows', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // みんなで作った黒板のひな型（rows は項目の並び・JSON）   // 委託は「委託名＋年度」、そのほかは現場ごと。一度入れたら全員が入力なしで撮影へ
   todos:     { name: 'やること',     head: ['todoId', 'owner', 'cat', 'title', 'site', 'due', 'dueText', 'time', 'amount', 'who', 'note', 'state', 'src', 'srcText', 'eventId', 'eventDate', 'files', 'history', 'doneAt', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 要点まとめの「やること」。files・history は JSON
   aiRoutes:  { name: 'AIの使い分け', head: ['用途', '何に使うか', 'モデル', '1日の上限', 'メモ'] },   // モデル欄を書き換えると、その用途のAIが切り替わる（AI窓口）
@@ -1668,19 +1668,21 @@ function shashinClean_(s) { return String(s || '').replace(/[\\\/:*?"<>|]/g, '')
 /* 年度（4月〜翌3月）。撮影日から決める */
 function shashinFy_(when) { var d = when ? new Date(String(when).replace(' ', 'T')) : new Date(); if (isNaN(d.getTime())) d = new Date(); return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; }
 /* 保存先：工事写真 ＞ 2026年度 ＞ 委託名 ＞ 現場名（when＝撮影日。年度ごとに分ける） */
-function shashinFolder_(site, when, kaiName) {
+function shashinFolder_(site, when, kai) {
+  var kaiName = kai ? String(kai.name || '') : '', job = !!kai && kai.type === 'job';
   var top = subFolder_(subFolder_(shashinRoot_(), shashinFy_(when) + '年度'), shashinClean_(site.contract) || shashinClean_(site.kind) || 'その他');
   // 回：委託は 委託名 ＞ 指示番号 ＞ 公園名、マンション・民間は 種類 ＞ 物件名 ＞ 作業開始日
-  if (kaiName && site.contract) return subFolder_(subFolder_(top, shashinClean_(kaiName)), shashinClean_(site.name) || '現場名なし');
+  if (kaiName && site.contract && !job) return subFolder_(subFolder_(top, shashinClean_(kaiName)), shashinClean_(site.name) || '現場名なし');
   var sf = subFolder_(top, shashinClean_(site.name) || '現場名なし');
-  return kaiName ? subFolder_(sf, shashinClean_(kaiName)) : sf;
+  return kaiName && !(job && shashinClean_(kaiName) === shashinClean_(site.name)) ? subFolder_(sf, shashinClean_(kaiName)) : sf;   // 工事名と現場名が同じなら、フォルダを重ねない
 }
 /* 回（指示・作業期間）：委託は委託ごと・年度ごと（1つの指示に複数の公園が入る）。そのほかは現場ごと */
-function shashinKaiName_(kaiId) { if (!kaiId) return ''; var r = rows_('shashinKai').filter(function (x) { return String(x.kaiId) === String(kaiId); })[0]; return r ? String(r.name || '') : ''; }
+function shashinKaiRow_(kaiId) { if (!kaiId) return null; return rows_('shashinKai').filter(function (x) { return String(x.kaiId) === String(kaiId); })[0] || null; }
 function shashinSaveKai_(k, by) {
   if (!k || !k.id || !k.scope || !k.name) return { ok: false, error: '回の名前がありません' };
   var had = rows_('shashinKai').some(function (r) { return String(r.kaiId) === String(k.id); });
   var o = { kaiId: String(k.id), scope: String(k.scope), fy: k.fy || '', name: String(k.name), order: k.order || '', start: k.start || '', rec: k.rec || '', state: k.state || '' };
+  ['type', 'src', 'sites'].forEach(function (h) { if (k[h] !== undefined) o[h] = String(k[h] || ''); });   // 前の画面からの保存では、これらを消さない
   if (!had) { o.by = by || ''; o.at = now_(); }
   upsert_('shashinKai', 'kaiId', 'K', o, by);
   return { ok: true };
@@ -1689,7 +1691,7 @@ function shashinSaveKai_(k, by) {
 function shashinKaiFor_(site, order, date, rec, by) {
   var scope = site.contract ? 'C|' + site.contract : 'S|' + site.id, fy = shashinFy_(date || null);
   order = String(order || '').replace(/^'/, '').trim();
-  var list = rows_('shashinKai').filter(function (r) { return r.state !== '削除' && r.scope === scope && Number(r.fy) === fy; });
+  var list = rows_('shashinKai').filter(function (r) { return r.state !== '削除' && r.type !== 'job' && r.scope === scope && Number(r.fy) === fy; });
   var hit = order ? list.filter(function (r) { return String(r.order).replace(/^'/, '') === order; })[0] : list.filter(function (r) { return rec && r.rec === rec; })[0];
   if (hit) { if (rec && !hit.rec) upsert_('shashinKai', 'kaiId', 'K', { kaiId: String(hit.kaiId), rec: rec }, by); return { id: String(hit.kaiId), name: String(hit.name) }; }
   if (!order && !date) return null;
@@ -1719,10 +1721,11 @@ function shashinParkShots_(p) {
   if (!s) { var it0 = allItems.filter(function (r) { return String(r.parkRec) === rec; })[0]; if (it0) s = sites.filter(function (x) { return String(x.id) === String(it0.siteId); })[0] || null; }
   var siteId = s ? String(s.id) : '';
   // 回（指示）：公園報告の指示番号（なければ記録）でさがす。見つかれば、その回の写真・撮るものだけで数える
-  var kaiIds = {}, kaiName = '';
+  var kaiIds = {}, kaiName = '', jobKai = {};   // jobKai：別見積の工事（公園報告の図面とは別に数える）
   if (s) {
     var scope = s.contract ? 'C|' + s.contract : 'S|' + s.id, fyK = shashinFy_(null), ord = String(p.order || '').trim();
-    rows_('shashinKai').forEach(function (k) { if (k.state === '削除' || k.scope !== scope || Number(k.fy) !== fyK) return;
+    rows_('shashinKai').forEach(function (k) { if (k.type === 'job') { jobKai[String(k.kaiId)] = true; return; }
+      if (k.state === '削除' || k.scope !== scope || Number(k.fy) !== fyK) return;
       if (ord ? String(k.order).replace(/^'/, '') === ord : (k.rec && String(k.rec) === rec)) { kaiIds[String(k.kaiId)] = true; kaiName = String(k.name); } });
   }
   var useKai = Object.keys(kaiIds).length > 0;
@@ -1731,7 +1734,7 @@ function shashinParkShots_(p) {
   var byItem = {}; its.forEach(function (r) { byItem[r.itemId] = r; });
   var shots = {}, free = {}, meas = {}, fyNow = shashinFy_(null);
   rows_('shashinPhotos').forEach(function (r) {
-    if (r.state) return;
+    if (r.state || jobKai[String(r.kai || '')]) return;
     if (useKai) { if (!kaiIds[String(r.kai || '')]) return; }   // 回ごと：その回の写真だけ
     else if (r.takenAt && shashinFy_(r.takenAt) !== fyNow) return;   // 年度ごと：今の年度に撮った写真だけ
     var it0 = byItem[r.itemId], c = it0 ? shashinMeasC_(r) : null;   // 黒板に書いた実際の幹周（範囲ではなく1つの数字）
@@ -1746,11 +1749,11 @@ function shashinParkShots_(p) {
   });
   var stages = [], rule = null;
   if (s) {
-    var d = new Date(), fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, key = s.contract ? 'C|' + s.contract + '|' + fy : 'S|' + s.id;
+    var d = new Date(), fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, key = shashinInfoKeyOf_(s, fy);
     var inf = rows_('shashinInfo').filter(function (r) { return r.key === key; })[0];
     if (inf) { stages = shashinJson_(inf.stages, []); var o = shashinJson_(inf.opts, {}); rule = o.photoRule || null; }
   }
-  var planned = its.filter(function (r) { return !useKai || String(r.kai || '').split(',').some(function (x) { return kaiIds[x]; }); }).map(function (r) { return String(r.parkFid); });   // 工事写真の撮影項目になっている木（撮る予定。回があればその回の分）
+  var planned = its.filter(function (r) { var l = String(r.kai || '').split(',').filter(String); return useKai ? l.some(function (x) { return kaiIds[x]; }) : !l.length || l.some(function (x) { return x !== '-' && !jobKai[x]; }); }).map(function (r) { return String(r.parkFid); });   // 工事写真の撮影項目になっている木（撮る予定。回があればその回の分）
   return { ok: true, siteId: siteId, site: s ? s.name : '', stages: stages.length ? stages : ['作業前', '作業中', '作業後'], rule: rule, shots: shots, free: free, planned: planned, meas: meas, kai: kaiName };
 }
 /* 黒板の「幹周」欄（なければ備考の「幹周 C=○cm」）から、測った幹周を1つの数字で取り出す。60〜90cm のような範囲は測った値ではないので取らない */
@@ -1793,18 +1796,19 @@ function shashinItemOut_(r) {
   return { id: r.itemId, siteId: r.siteId, cat: r.cat, kind: r.kind || '', no: r.no === '' || r.no == null ? '' : String(r.no), name: r.name, jushu: r.jushu, kikaku: r.kikaku, memo: r.memo,
     lat: shashinNum_(r.lat), lng: shashinNum_(r.lng), src: r.src, by: r.by,
     parkRec: r.parkRec || '', parkFid: r.parkFid || '', px: shashinNum_(r.px), py: shashinNum_(r.py), kai: r.kai || '',
-    done: r.done === true || String(r.done) === 'true' || String(r.done) === '1', doneBy: r.doneBy || '', doneAt: r.doneAt || '' };
+    done: r.done === true || String(r.done) === 'true' || String(r.done) === '1', doneBy: r.doneBy || '', doneAt: r.doneAt || '', doneKai: r.doneKai || '' };
 }
 function shashinGet_(a, p) {
   if (a === 'msStatus') return msStatus_();
   if (a === 'msLogin') { if (!isAdmin_(p.by)) return { ok: false, error: '設定は' + admins_().join('・') + 'だけができます' }; return msLoginUrl_(); }
   if (a === 'data') {
-    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {}, tally = {};
+    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {}, tally = {}, all = siteList_();
+    var siteOut = function (s) { return { id: s.id, kind: s.kind, contract: s.contract, name: s.name, state: s.state, aliases: s.aliases, address: s.address, lat: shashinNum_(s.lat), lng: shashinNum_(s.lng) }; };
     photos.forEach(function (r) {
       if (r.state) return;   // 削除・差し替え済みは数えない
       counts[r.siteId] = (counts[r.siteId] || 0) + 1;
       var t = String(r.at || ''); if (t && (!last[r.siteId] || last[r.siteId] < t)) last[r.siteId] = t;
-      if (r.itemId) shot.push({ itemId: r.itemId, stage: r.stage });
+      if (r.itemId) shot.push({ itemId: r.itemId, stage: r.stage, kai: String(r.kai || '') });
       // 写真の棚（年度 → 種類 → 物件 → 回）の枚数：現場×年度×回
       var ta = String(r.takenAt || r.at || ''); if (/T/.test(ta)) { var d = new Date(ta); if (!isNaN(d)) ta = Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm'); }
       var y = Number(ta.slice(0, 4)), m = Number(ta.slice(5, 7)), fy = y ? (m >= 4 ? y : y - 1) : '';
@@ -1812,13 +1816,13 @@ function shashinGet_(a, p) {
       o.n++; if (ta > o.t) o.t = ta;
     });
     return { ok: true,
-      sites: siteList_().filter(function (s) { return s.state !== '終了'; }).map(function (s) {
-        return { id: s.id, kind: s.kind, contract: s.contract, name: s.name, state: s.state, aliases: s.aliases, address: s.address, lat: shashinNum_(s.lat), lng: shashinNum_(s.lng) }; }),
+      sites: all.filter(function (s) { return s.state !== '終了'; }).map(siteOut),
+      ended: all.filter(function (s) { return s.state === '終了'; }).map(siteOut),   // 終わった現場：ふだんの一覧には出さず、さがしたとき・調査の案件をつなぐときだけ使う
       items: rows_('shashinItems').filter(function (r) { return r.state !== '削除'; }).map(shashinItemOut_),
       infos: rows_('shashinInfo').map(function (r) { r.fy = r.fy === '' ? '' : Number(r.fy); r.stages = shashinJson_(r.stages, []); r.koshuList = shashinJson_(r.koshuList, []); r.opts = shashinJson_(r.opts, {}); return r; }),
       boards: rows_('shashinBoards').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: r.boardId, name: r.name, rows: shashinJson_(r.rows, []), by: r.by }; }),
       defaultBoard: prop_('SHASHIN_DEFAULT_BOARD', 'std'),
-      kais: rows_('shashinKai').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: String(r.kaiId), scope: r.scope, fy: Number(r.fy) || '', name: String(r.name || ''), order: String(r.order || '').replace(/^'/, ''), start: String(r.start || '').replace(/^'/, ''), rec: r.rec || '' }; }),
+      kais: rows_('shashinKai').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: String(r.kaiId), scope: r.scope, fy: Number(r.fy) || '', name: String(r.name || ''), order: String(r.order || '').replace(/^'/, ''), start: String(r.start || '').replace(/^'/, ''), rec: r.rec || '', type: String(r.type || ''), src: String(r.src || ''), sites: String(r.sites || '') }; }),
       shot: shot, counts: counts, last: last, tally: Object.keys(tally).map(function (k) { return tally[k]; }), admins: admins_() };
   }
   if (a === 'photoData') return shashinPhotoData_(p.fileId);
@@ -1836,7 +1840,7 @@ function shashinGet_(a, p) {
     var s = shashinSite_(p.siteId);
     if (!s) return { ok: false, error: 'この現場は現場マスタにありません' };
     var l = LockService.getScriptLock(); l.waitLock(25000);
-    try { return { ok: true, url: shashinFolder_(s, p.fy ? (Number(p.fy) + '-10-01') : null, shashinKaiName_(p.kai)).getUrl() }; } finally { l.releaseLock(); }
+    try { return { ok: true, url: shashinFolder_(s, p.fy ? (Number(p.fy) + '-10-01') : null, shashinKaiRow_(p.kai)).getUrl() }; } finally { l.releaseLock(); }
   }
   return { ok: false, error: 'unknown action' };
 }
@@ -1854,7 +1858,9 @@ function shashinSiteByPark_(parkName, contract) {
   if (c.length > 1 && con) { var c2 = c.filter(function (x) { return norm(x.contract).indexOf(con) >= 0 || con.indexOf(norm(x.contract)) >= 0; }); if (c2.length) c = c2; }
   return c[0] || null;
 }
-function shashinInfoKey_(s) { var d = new Date(), fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return { key: s.contract ? 'C|' + s.contract + '|' + fy : 'S|' + s.id, fy: fy }; }
+/* 委託は 委託名＋年度。そのほかは現場ごと（2026年度までに入れたものは S|現場ID のまま、2027年度からは年度つき。工事写真の画面の infoKey と同じ決まり） */
+function shashinInfoKeyOf_(s, fy) { return s.contract ? 'C|' + s.contract + '|' + fy : (Number(fy) <= 2026 ? 'S|' + s.id : 'S|' + s.id + '|' + fy); }
+function shashinInfoKey_(s) { var d = new Date(), fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return { key: shashinInfoKeyOf_(s, fy), fy: fy }; }
 /* 公園報告で決めた「何本に1本撮るか」を、その案件の情報（opts.photoRule）に入れる。案件の情報がまだなければ最小限で作る */
 function shashinParkRule_(b) {
   var site = shashinSiteByPark_(b.park, b.contract);
@@ -1934,6 +1940,7 @@ function shashinSaveItems_(items, by) {
       kikaku: it.kikaku || '', memo: it.memo || '', lat: it.lat == null ? '' : it.lat, lng: it.lng == null ? '' : it.lng, src: it.src || 'manual', state: '有効',
       parkRec: it.parkRec || '', parkFid: it.parkFid || '', px: it.px == null ? '' : it.px, py: it.py == null ? '' : it.py, kai: it.kai || '' };
     if (it.done !== undefined) { obj.done = it.done ? '1' : ''; obj.doneBy = it.done ? (it.doneBy || by || '') : ''; obj.doneAt = it.done ? (it.doneAt || now_()) : ''; }   // 作業済み（写真とは別に、やったことの印）
+    if (it.doneKai !== undefined) obj.doneKai = String(it.doneKai || '');   // 回ごとの作業済み（回ID を ,区切り）
     if (!rows_('shashinItems').some(function (r) { return String(r.itemId) === obj.itemId; })) { obj.by = by || ''; obj.at = now_(); }
     upsert_('shashinItems', 'itemId', 'I', obj, by);
     n++;
@@ -2024,7 +2031,7 @@ function shashinUpdatePhoto_(b) {
   var had = null; rows_('shashinPhotos').forEach(function (r) { if (String(r.photoId) === String(b.photoId)) had = r; });
   if (!had) return { ok: false, error: 'その写真の記録がありません' };
   var o = { photoId: String(b.photoId) };
-  ['lat', 'lng', 'heading', 'stage', 'koshu', 'kikaku', 'sokuten', 'biko', 'kanshu', 'excluded', 'state', 'itemId'].forEach(function (k) { if (b[k] !== undefined && b[k] !== null) o[k] = b[k]; });
+  ['lat', 'lng', 'heading', 'stage', 'koshu', 'kikaku', 'sokuten', 'biko', 'kanshu', 'excluded', 'state', 'itemId', 'kai'].forEach(function (k) { if (b[k] !== undefined && b[k] !== null) o[k] = b[k]; });
   if (o.state !== undefined && String(o.state) !== String(had.state || '') && had.fileId) {
     try { DriveApp.getFileById(had.fileId).setTrashed(o.state === '削除'); } catch (e) {}
   }
@@ -2041,7 +2048,7 @@ function shashinUploadRaw_(b) {
   if (row.rawFileId) return { ok: true, fileId: row.rawFileId, dup: true };
   var site = shashinSite_(row.siteId) || { kind: '', contract: row.contract, name: row.site };
   var lock = LockService.getScriptLock(), folder; lock.waitLock(25000);
-  try { folder = subFolder_(shashinFolder_(site, row.takenAt, shashinKaiName_(row.kai)), '黒板なし'); } finally { lock.releaseLock(); }
+  try { folder = subFolder_(shashinFolder_(site, row.takenAt, shashinKaiRow_(row.kai)), '黒板なし'); } finally { lock.releaseLock(); }
   var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.data), 'image/jpeg', shashinClean_(row.fileName) || (b.photoId + '.jpg')));
   lock.waitLock(25000);
   try { upsert_('shashinPhotos', 'photoId', 'F', { photoId: String(b.photoId), rawFileId: file.getId() }, b.by); } finally { lock.releaseLock(); }
@@ -2089,7 +2096,7 @@ function shashinUpload_(b) {
   var site = shashinSite_(ph.siteId) || { kind: ph.kind, contract: ph.contract, name: ph.site };
   var lock = LockService.getScriptLock(), folder;
   lock.waitLock(25000);
-  try { folder = shashinFolder_(site, ph.takenAt, shashinKaiName_(ph.kai)); } finally { lock.releaseLock(); }
+  try { folder = shashinFolder_(site, ph.takenAt, shashinKaiRow_(ph.kai)); } finally { lock.releaseLock(); }
   var bd = ph.board || {}, name = shashinUniqueName_(ph.siteId, shashinClean_(ph.fileName) || (ph.photoId + '.jpg'));
   var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.data), 'image/jpeg', name));
   var desc = [bd.koshu, bd.sokuten, bd.jushu, bd.kikaku, bd.stage, bd.biko].filter(function (x) { return x; }).join(' ／ ');
@@ -2240,9 +2247,9 @@ function msPut_(folderId, name, blob) {
 }
 function msPartsOf_(r, kind) {
   var site = shashinSite_(r.siteId) || { kind: '', contract: r.contract, name: r.site };
-  var kn = shashinKaiName_(r.kai), parts = ['工事写真', shashinFy_(r.takenAt) + '年度', shashinClean_(site.contract) || shashinClean_(site.kind) || 'その他'];
+  var kr = shashinKaiRow_(r.kai), kn = kr ? String(kr.name || '') : '', job = !!kr && kr.type === 'job', parts = ['工事写真', shashinFy_(r.takenAt) + '年度', shashinClean_(site.contract) || shashinClean_(site.kind) || 'その他'];
   var nm = shashinClean_(site.name) || '現場名なし';
-  if (kn && site.contract) parts.push(shashinClean_(kn), nm); else { parts.push(nm); if (kn) parts.push(shashinClean_(kn)); }
+  if (kn && site.contract && !job) parts.push(shashinClean_(kn), nm); else { parts.push(nm); if (kn && !(job && shashinClean_(kn) === nm)) parts.push(shashinClean_(kn)); }
   return parts.concat([kind === 'raw' ? '黒板なし' : '黒板あり']);
 }
 /* 1枚分（黒板あり・黒板なし）を送る。送れたら記録に msId / msRawId */
