@@ -96,7 +96,11 @@
   #mapbox .mk.flash{ animation:mkpulse .9s ease-out 3; outline:3px solid #E8711A; outline-offset:2px; z-index:6; }
   input,select,textarea{ font-size:16px; width:100%; padding:9px 10px; border:1px solid var(--line);
     border-radius:9px; background:#fff; color:var(--ink); }
-  .row2{ display:flex; gap:8px; } .row2>div{ flex:1; }
+  .row2{ display:flex; gap:8px; } .row2>div{ flex:1; min-width:0; }
+  input[type=date]{ -webkit-appearance:none; appearance:none; display:block; width:100%; min-width:0; max-width:100%; min-height:44px; box-sizing:border-box; text-align:left; }   /* iPhoneで枠からはみ出さない・となりと重ならない */
+  input[type=date]::-webkit-date-and-time-value{ text-align:left; margin:0; }
+  .toshashin{ display:block; width:100%; min-height:56px; margin:0 0 12px; border:none; border-radius:14px; background:var(--accent); color:#fff; font-size:17px; font-weight:700; font-family:inherit; }
+  .toshashin:disabled{ opacity:.6; }
   .maprow{ margin-top:10px; }
   .mapbox{ position:relative; width:100%; min-height:150px; background:#eef0f2; border:1px dashed var(--line);
     border-radius:10px; overflow:hidden; display:flex; align-items:center; justify-content:center; }
@@ -497,6 +501,7 @@ body.camphone>*:not(#cph):not(.toast){display:none!important}
       <button class="iconbtn copycase" onclick="copyCase()" title="この案件をまるごと複製して、別の案件として直せるようにします（元の案件はそのまま）">⧉ この案件をコピー</button>
       <button class="iconbtn delcase" onclick="deleteCase()">この案件を削除</button>
     </div>
+    <button class="toshashin" id="toShashin" onclick="toShashin()" style="display:none">📷 工事写真をはじめる</button>
     <div class="casebar2">
       <span class="muted" id="capText"></span>
       <span style="flex:1"></span>
@@ -7368,7 +7373,17 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
     const st=m.stPending, r=await post({mode:"status",id,status:st},30000); if(!r.ok) throw new Error(notUpdated(r.error));
     if(meta[id]&&meta[id].stPending===st){ delete meta[id].stPending; await saveMeta(); } }
   function paintStatus(){ const el=$("caseStatus"); if(!el) return; const v=caseId?statusOf(caseId):"調査中";
-    el.innerHTML=STS.map(s=>`<option value="${s}" ${s===v?"selected":""}>${STI[s]} ${s}</option>`).join(""); }
+    el.innerHTML=STS.map(s=>`<option value="${s}" ${s===v?"selected":""}>${STI[s]} ${s}</option>`).join("");
+    const b=$("toShashin"); if(b) b.style.display=caseId&&v==="受注"?"":"none"; }   // 受注になった案件だけ、工事写真への入口を出す
+  /* 受注した案件 → 工事写真アプリへ（共有に送り終わってから開く。工事写真は共有の中身を読むため） */
+  async function toShashin(){
+    const b=$("toShashin"), id=caseId; if(!id||(b&&b.disabled)) return; if(b){ b.disabled=true; b.textContent="共有に送っています…"; }
+    const wait=()=>{ const m=meta[id]||{}; return m.dirty||m.stPending||!cloud.some(c=>c.id===id); };
+    try{ if(navigator.onLine===false) throw new Error("電波のある所で押してください"); await save();
+      for(let i=0;i<12&&(busy||wait());i++){ if(!busy) await syncNow(true); if(busy||wait()) await new Promise(r=>setTimeout(r,1200)); }
+      if(wait()) throw new Error("共有に送れませんでした。電波のある所で、もう一度押してください"); location.href="shashin.html?chosa="+encodeURIComponent(id); return;
+    }catch(e){ alert(String(e&&e.message||e)); } finally{ if(b){ b.disabled=false; b.textContent="📷 工事写真をはじめる"; } }
+  }
   async function setCaseStatus(id,st){ if(!id||STS.indexOf(st)<0) return; const was=statusOf(id); if(was===st){ paintStatus(); return; }
     const e=ixOf(id); if(e){ e.status=st; await idbSet("cases",casesIndex); }
     const it=cloud.find(c=>c.id===id); if(it) it.status=st;
@@ -7457,7 +7472,7 @@ window.addEventListener("load",()=>setTimeout(prPull,3000));
       :`<div class="muted" style="padding:20px;text-align:center">見つかりません。${CF.st!=="live"||CF.who!=="all"||CF.fy?"絞り込みをゆるめてみてください。":""}</div>`; }
   async function cfOpenCase(id){ cfClose(); if(id===caseId) return; await switchCase(ixOf(id)?id:"cloud:"+id); }
   Object.assign(window,{ caseFind:cfOpen, caseFindClose:cfClose, caseFindSet:cfSet, caseFindOpen:cfOpenCase, caseFindPin:pinCase,
-    caseFindUnload:id=>unload(id), caseFindDelete:cfDelete, setCaseStatus, askQuoted });
+    caseFindUnload:id=>unload(id), caseFindDelete:cfDelete, setCaseStatus, toShashin, askQuoted });
 
   /* ---- 起動 ---- */
   async function start(){
