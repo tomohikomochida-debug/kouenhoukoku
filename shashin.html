@@ -1566,7 +1566,7 @@ function openAlbum(id,key,opt){
     : '';
   mapFittedFor=null; placing=null; if(!opt.keepTab){ ZV.fitted=null; if(ZV.on) showZumen(false); } drawParkBanner(); go('album'); discoverParkRec(s); if(opt.keepTab){ refreshAlbum(); renderKaiBar(); renderProgBar(); if($('#mapPane').classList.contains('on')){ if(ZV.on) setTimeout(()=>showZumen(true),60); else renderMap(); } return; } switchTab('photos'); renderItems();
   if(opt.zumen!==false&&zStartOnZumen(id)) return;
-  if(opt.camera!==false){   // 案件をえらんだら、すぐ撮影モード（番号つきの木がある案件は、番号の図面から）（黒板は左下。タップで中身を入れる）
+  if(opt.camera===true){   // 現場をえらんだら、まず一覧（番号つきの木がある案件は、番号の図面）。「すぐ撮る」と書いたボタンのときだけ、カメラを先に開く
     curItem=null; const st=curStages(), b=boards[cur.id];
     if(!st.includes(b.stage)){ curStage=st[0]; setStageOnBoard(b,curStage); } else curStage=b.stage;
     saveAll(); openCamera();
@@ -5330,7 +5330,7 @@ function jobSheet(s){
     <button class="wGo mid" id="jsGo">番号なしで、すぐ撮る</button>${wOpt('num','木に番号を付けて撮る','PDF・図面の写真・一覧から','sub')}${wOpt('find','調査した案件からさがす','受注にしていない調査も出ます','sub')}${isAdminMe()?wOpt('est','見積書から作る','工種・規格・数量を読んで、黒板の内容にします','sub'):''}<button class="wCancel" data-x>やめる</button>`,box=>{
     L.forEach(g=>{ const b=[...box.querySelectorAll('[data-o]')].find(x=>x.dataset.o==='c_'+g.c.id); b.onclick=()=>{ wClose(); startCase(g.c,s,'job'); }; });
     const make=()=>{ const n=$('#jsV').value.trim(); if(!n){ toast('工事名を入れてください'); $('#jsV').focus(); return null; } wClose(); return makeJob(s,n,WK.fy||fyOf()); };
-    $('#jsGo').onclick=()=>{ const k=make(); if(k){ NAV.from=isYearly(s)?'itaku':'bukken'; openAlbum(s.id,jobKey(k.id),{}); } };
+    $('#jsGo').onclick=()=>{ const k=make(); if(k){ NAV.from=isYearly(s)?'itaku':'bukken'; openAlbum(s.id,jobKey(k.id),{camera:true}); } };
     box.querySelector('[data-o=num]').onclick=()=>{ const k=make(); if(k) zOpen({siteId:s.id,key:jobKey(k.id),from:'bukken'}); };
     const eb=box.querySelector('[data-o=est]'); if(eb) eb.onclick=()=>{ wClose(); openEst(s); };
     box.querySelector('[data-o=find]').onclick=()=>{ wClose(); openErabu(s.name.replace(/^(メゾン|マンション)/,'').slice(0,4)); };
@@ -5383,9 +5383,9 @@ async function skStart(how){
   if(how==='case'){ openErabu(name); return; }
   const btns=[$('#skGo'),$('#skPdf'),$('#skHand')]; btns.forEach(b=>b.disabled=true); const s=await ensureSite(name,SK.kind,con); btns.forEach(b=>b.disabled=false); if(!s) return;
   const fy=fyOf(); NAV.up='erabu';
-  if(isYearly(s)||s.kind==='マンション'){ const key=infoKey(s,fy); if(how==='go'){ if(isYearly(s)){ NAV.from='itaku'; const L=(WK.con=s.contract,WK.fy=fy,itKais()), d=L.some(k=>k.id===WK.dir)?WK.dir:''; openAlbum(s.id,key,{fy,kai:d}); } else openWork(s,fy,{add:true}); return; } NAV.from='bukken'; zOpen({siteId:s.id,key,from:'bukken'}); if(how==='pdf') $('#ziFile').click(); return; }
+  if(isYearly(s)||s.kind==='マンション'){ const key=infoKey(s,fy); if(how==='go'){ if(isYearly(s)){ NAV.from='itaku'; const L=(WK.con=s.contract,WK.fy=fy,itKais()), d=L.some(k=>k.id===WK.dir)?WK.dir:''; openAlbum(s.id,key,{fy,kai:d,camera:true}); } else openWork(s,fy,{add:true}); return; } NAV.from='bukken'; zOpen({siteId:s.id,key,from:'bukken'}); if(how==='pdf') $('#ziFile').click(); return; }
   const k=jobsOf(s.id,fy).find(x=>x.name===s.name&&!workStat(s.id,jobKey(x.id),'',fy).photos)||makeJob(s,s.name,fy);   // 単発の現場：はじめから工事として分ける
-  if(how==='go'){ NAV.from='bukken'; openAlbum(s.id,jobKey(k.id),{}); } else { zOpen({siteId:s.id,key:jobKey(k.id),from:'bukken'}); if(how==='pdf') $('#ziFile').click(); }
+  if(how==='go'){ NAV.from='bukken'; openAlbum(s.id,jobKey(k.id),{camera:true}); } else { zOpen({siteId:s.id,key:jobKey(k.id),from:'bukken'}); if(how==='pdf') $('#ziFile').click(); }
 }
 $('#skGo').onclick=()=>skStart('go'); $('#skPdf').onclick=()=>skStart('pdf'); $('#skHand').onclick=()=>skStart('hand'); $('#skCase').onclick=()=>skStart('case');
 $$('[data-go=erabu]').forEach(b=>b.onclick=()=>openErabu());
