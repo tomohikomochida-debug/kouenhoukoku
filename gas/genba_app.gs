@@ -60,7 +60,7 @@ var SHEETS = {
   shashinItems:  { name: '工事写真の撮影項目', head: ['itemId', 'siteId', 'cat', 'name', 'jushu', 'kikaku', 'memo', 'lat', 'lng', 'src', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'kind', 'no', 'parkRec', 'parkFid', 'px', 'py', 'kai', 'done', 'doneBy', 'doneAt', 'doneKai'] },   // 地図に置いた点（公園報告の図面の木なら、その記録と木の目印・図面上の位置も）。（樹木・除草・補修など）。現場マスタの現場IDでつなぐ
   shashinZumen:  { name: '工事写真の図面', head: ['zid', 'siteId', 'name', 'n', 'fileId', 'size', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 番号つきの木の図面（位置図の画像＋木の番号・位置）。中身は Drive の「工事写真の図面」
   shashinInfo:   { name: '工事写真の案件情報', head: ['key', 'type', 'contract', 'fy', 'siteId', 'koji', 'orderer', 'sekosha', 'start', 'end', 'tpl', 'memo', 'by', 'at', 'updatedBy', 'updatedAt', 'stages', 'koshuList', 'opts'] },
-  shashinKai:     { name: '工事写真の回', head: ['kaiId', 'scope', 'fy', 'name', 'order', 'start', 'rec', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'type', 'src', 'sites'] },   // 回（指示・作業期間）。type：''＝年間の回、day＝1日だけ、job＝別見積・単発の工事（scope は S|現場ID。工事名・図面は案件情報の K|回ID に持つ）。src＝もとの現場調査の案件ID、sites＝その指示で作業する公園の現場ID（,区切り）。委託は委託ごと（C|委託名）、そのほかは現場ごと（S|現場ID）。年度ごと
+  shashinKai:     { name: '工事写真の回', head: ['kaiId', 'scope', 'fy', 'name', 'order', 'start', 'rec', 'state', 'by', 'at', 'updatedBy', 'updatedAt', 'type', 'src', 'sites', 'works'] },   // 回（指示・作業期間）。type：''＝年間の回、day＝1日だけ、job＝別見積・単発の工事（scope は S|現場ID。工事名・図面は案件情報の K|回ID に持つ）。src＝もとの現場調査の案件ID、sites＝その指示で作業する公園の現場ID（,区切り）。委託は委託ごと（C|委託名）、そのほかは現場ごと（S|現場ID）。年度ごと
   shashinBoards:  { name: '工事写真の黒板', head: ['boardId', 'name', 'rows', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // みんなで作った黒板のひな型（rows は項目の並び・JSON）   // 委託は「委託名＋年度」、そのほかは現場ごと。一度入れたら全員が入力なしで撮影へ
   todos:     { name: 'やること',     head: ['todoId', 'owner', 'cat', 'title', 'site', 'due', 'dueText', 'time', 'amount', 'who', 'note', 'state', 'src', 'srcText', 'eventId', 'eventDate', 'files', 'history', 'doneAt', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 要点まとめの「やること」。files・history は JSON
   aiRoutes:  { name: 'AIの使い分け', head: ['用途', '何に使うか', 'モデル', '1日の上限', 'メモ'] },   // モデル欄を書き換えると、その用途のAIが切り替わる（AI窓口）
@@ -211,6 +211,7 @@ var AI_ROUTES = [
   ['伝票読み取り',        '残材処分：計量票・伝票から日付・重さ・金額を読む',             'sonnet',       100],
   ['誘導員伝票読み取り',  '残材処分：交通誘導員の伝票（警備報告書）から日付・人数・A／Bなどを読む', 'sonnet',   100],
   ['指示書読み取り',      '案件：文字の入っていない（スキャンの）施工指示書から、回・公園名・指示事項などを読む', 'sonnet',   50],
+  ['見積書読み取り',      '工事写真：お客さんに出した見積書から、工種・規格・数量だけを読む（金額は読まない）', 'sonnet',  50],
   ['請求書読み取り',      '取引先：請求書・名刺などから会社の情報を読む',                 'sonnet',       50],
   ['用語の意味下書き',    '用語集：新しい言葉の意味を下書きする（人が確認する前提）',     'sonnet',       100],
   ['用語さがし',          '用語集：うろ覚え・聞き間違いから候補を探す',                   'haiku',        300],
@@ -664,6 +665,8 @@ function doPost(e) {
       case 'shashin:saveKai':     return withLock_(function () { return shashinSaveKai_(b.kai, b.by); });
       case 'shashin:upload':      return out_(shashinUpload_(b));
       case 'shashin:uploadRaw':   return out_(shashinUploadRaw_(b));
+      case 'shashin:kouteiOk':    return withLock_(function () { return shashinKouteiOk_(b); });
+      case 'shashin:readEst':     return out_(shashinReadEst_(b));
       case 'shashin:saveInfo':    return withLock_(function () { return shashinSaveInfo_(b.infos, b.by); });
       case 'shashin:saveBoard':   return withLock_(function () { return shashinSaveBoard_(b.board, b.by); });
       case 'shashin:deleteBoard': return withLock_(function () { return upsert_('shashinBoards', 'boardId', 'B', { boardId: String(b.boardId || ''), state: '削除' }, b.by); });
@@ -1682,10 +1685,98 @@ function shashinSaveKai_(k, by) {
   if (!k || !k.id || !k.scope || !k.name) return { ok: false, error: '回の名前がありません' };
   var had = rows_('shashinKai').some(function (r) { return String(r.kaiId) === String(k.id); });
   var o = { kaiId: String(k.id), scope: String(k.scope), fy: k.fy || '', name: String(k.name), order: k.order || '', start: k.start || '', rec: k.rec || '', state: k.state || '' };
-  ['type', 'src', 'sites'].forEach(function (h) { if (k[h] !== undefined) o[h] = String(k[h] || ''); });   // 前の画面からの保存では、これらを消さない
+  ['type', 'src', 'sites', 'works'].forEach(function (h) { if (k[h] !== undefined) o[h] = Array.isArray(k[h]) ? JSON.stringify(k[h]) : String(k[h] || ''); });   // 前の画面からの保存では、これらを消さない
   if (!had) { o.by = by || ''; o.at = now_(); }
   upsert_('shashinKai', 'kaiId', 'K', o, by);
   return { ok: true };
+}
+/* ---------------- 年間工程（マンションなど） ----------------
+ * 持ち主はドライブの「年間工程_運用表」の「作業リスト」。ここは読むだけ（時期を直すときは運用表を直す）。金額は入っていない */
+var KOUTEI_NAME = '年間工程_運用表', KOUTEI_SHEET = '作業リスト';
+function kouteiBook_() {
+  var id = prop_('KOUTEI_SHEET_ID', '');
+  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) {} }
+  var it = DriveApp.getFilesByName(KOUTEI_NAME);
+  while (it.hasNext()) { var f = it.next(); if (f.isTrashed()) continue; try { var ss = SpreadsheetApp.openById(f.getId()); if (ss.getSheetByName(KOUTEI_SHEET)) { PropertiesService.getScriptProperties().setProperty('KOUTEI_SHEET_ID', f.getId()); return ss; } } catch (e) {} }
+  return null;
+}
+function kouteiName_(s) { return nameKey_(s).replace(/一/g, '1').replace(/二/g, '2').replace(/三/g, '3').replace(/(管理組合法人|管理組合|住宅団地|団地)$/, ''); }
+function shashinKoutei_() {
+  var ss = kouteiBook_(); if (!ss) return { ok: true, rows: [], none: true };
+  var v = ss.getSheetByName(KOUTEI_SHEET).getDataRange().getValues(), h = -1;
+  for (var i = 0; i < Math.min(v.length, 15); i++) if (v[i].indexOf('物件名') >= 0 && v[i].indexOf('作業項目') >= 0) { h = i; break; }
+  if (h < 0) return { ok: false, error: '年間工程_運用表の見出し（物件名・作業項目）が見つかりません' };
+  var H = v[h].map(function (x) { return String(x).trim(); }), c = function (re) { for (var k = 0; k < H.length; k++) if (re.test(H[k])) return k; return -1; };
+  var C = { site: c(/^物件名/), item: c(/^作業項目/), kind: c(/^種別/), qty: c(/^数量/), term: c(/^実施可能期間/), from: c(/^開始目安日/), to: c(/^終了目安日/), done: c(/^実施日/), state: c(/^状況/) };
+  var ymd = function (x) { if (x instanceof Date) return Utilities.formatDate(x, TZ, 'yyyy-MM-dd'); var m = String(x || '').match(/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/); return m ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : ''; };
+  var sites = siteList_().filter(function (s) { return s.kind !== '公共'; }), map = {}, out = [], miss = {};
+  var find = function (n) {
+    if (map[n]) return map[n]; var k = kouteiName_(n), L = sites.map(function (s) { return { id: String(s.id), k: [s.name].concat(String(s.aliases || '').split(/[、,，]/)).map(kouteiName_).filter(String) }; });
+    var hit = L.filter(function (s) { return s.k.indexOf(k) >= 0; });
+    if (!hit.length) hit = L.filter(function (s) { return s.k.some(function (x) { return x.length >= 4 && k.length >= 4 && (x.indexOf(k) >= 0 || k.indexOf(x) >= 0); }); });
+    return (map[n] = hit.map(function (s) { return s.id; }));
+  };
+  v.slice(h + 1).forEach(function (r) {
+    var g = function (k) { return C[k] < 0 ? '' : r[C[k]]; }, n = String(g('site')).trim(), item = String(g('item')).trim(); if (!n || !item) return;
+    var ids = find(n); if (!ids.length) { miss[n] = 1; return; }
+    ids.forEach(function (id) { out.push({ s: id, item: item, kind: String(g('kind')).trim(), qty: String(g('qty')).trim(), term: String(g('term')).split('（')[0].trim(), from: ymd(g('from')), to: ymd(g('to')), done: ymd(g('done')) || (String(g('state')).indexOf('済') >= 0 ? '済' : '') }); });
+  });
+  return { ok: true, rows: out, miss: Object.keys(miss), books: kouteiBooks_(ss, find, ymd) };
+}
+/* 工程表の版：運用表の「物件一覧」の契約期間から、いつまでの工程表かを出す。古い版・もうすぐ切れる版を知らせるため */
+var KOUTEI_LIST = '物件一覧', KOUTEI_OK = '確認した日';
+function kouteiEnd_(t) {
+  t = String(t || '').normalize('NFKC'); var last = t.split(/[~〜～]/).pop(), p2 = function (n) { return ('0' + n).slice(-2); };
+  var m = last.match(/R(?:令和)?\s*(\d{1,2})\s*[.年\/]\s*(\d{1,2})\s*[.月\/]\s*(\d{1,2})/i) || last.match(/令和\s*(\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/); if (m) return (2018 + Number(m[1])) + '-' + p2(m[2]) + '-' + p2(m[3]);
+  m = last.match(/(20\d{2})\s*[.年\/\-]\s*(\d{1,2})\s*[.月\/\-]\s*(\d{1,2})/); if (m) return m[1] + '-' + p2(m[2]) + '-' + p2(m[3]);
+  m = t.match(/(?:H|平成)\s*(\d{1,2})/i); if (m) return (1989 + Number(m[1])) + '-03-31';   // 「H30年度版」など、日付のないもの → その年度の終わり
+  m = t.match(/(?:R|令和)\s*(\d{1,2})/i); if (m) return (2019 + Number(m[1])) + '-03-31';
+  m = t.match(/(20\d{2})/); if (m) return (Number(m[1]) + 1) + '-03-31';
+  return '';
+}
+function kouteiList_(ss) {
+  var sh = ss.getSheetByName(KOUTEI_LIST); if (!sh) return null; var v = sh.getDataRange().getValues(), h = -1;
+  for (var i = 0; i < Math.min(v.length, 10); i++) if (v[i].some(function (x) { return String(x).trim() === '物件名'; }) && v[i].some(function (x) { return /^契約期間/.test(String(x).trim()); })) { h = i; break; }
+  if (h < 0) return null; var H = v[h].map(function (x) { return String(x).trim(); }), c = function (re) { for (var k = 0; k < H.length; k++) if (re.test(H[k])) return k; return -1; };
+  return { sh: sh, v: v, h: h, w: H.length, C: { name: c(/^物件名/), term: c(/^契約期間/), src: c(/^出典/), ok: c(new RegExp('^' + KOUTEI_OK)) } };
+}
+function kouteiBooks_(ss, find, ymd) {
+  var L = kouteiList_(ss), out = []; if (!L) return out; var none = false;
+  L.v.slice(L.h + 1).forEach(function (r) {
+    var n = String(r[L.C.name] || '').trim(); if (!n) return; if (/^集計対象外/.test(n)) { none = true; return; }   // ここから下は、工程表がない物件
+    var t = String(r[L.C.term] || '').trim();
+    out.push({ name: n, s: find(n), term: t, end: kouteiEnd_(t), src: L.C.src < 0 ? '' : String(r[L.C.src] || '').trim(), ok: L.C.ok < 0 ? '' : ymd(r[L.C.ok]), none: none });
+  });
+  return out;
+}
+/* 「この工程表のまま使う」：運用表の物件一覧に確認した日を残す（取り消しもここ）。親方・事務担当だけ */
+function shashinKouteiOk_(b) {
+  if (!isAdmin_(b.by)) return { ok: false, error: '工程表の確認は' + admins_().join('・') + 'だけができます' };
+  var ss = kouteiBook_(), L = ss && kouteiList_(ss); if (!L) return { ok: false, error: '年間工程_運用表の「物件一覧」が見つかりません' };
+  var col = L.C.ok; if (col < 0) { col = L.w; while (col > 0 && !String(L.v[L.h][col - 1]).trim()) col--; L.sh.getRange(L.h + 1, col + 1).setValues([[KOUTEI_OK]]); }
+  for (var i = L.h + 1; i < L.v.length; i++) if (String(L.v[i][L.C.name]).trim() === String(b.name || '').trim()) { L.sh.getRange(i + 1, col + 1).setValues([[b.date ? String(b.date) : '']]); return { ok: true }; }
+  return { ok: false, error: '「' + b.name + '」が物件一覧にありません' };
+}
+/* ---------------- 見積書 → 黒板の内容（工種・規格・数量） ----------------
+ * 金額は読まない・返さない・残さない。見積書そのものも保存しない。読めるのは親方・事務担当だけ。
+ * 文字の入った見積書は、画面の側で単価・金額の列を外した文字だけが届く。写真・スキャンは絵のまま届くので、学習に使われない Claude だけで読む */
+function estClean_(s) { return String(s == null ? '' : s).replace(/[¥￥\\]\s*-?[\d,.]+-?/g, '').replace(/-?[\d,.]+\s*円/g, '').replace(/(単価|金額|小計|合計|値引き?|税込み?|税抜き?|消費税)[^　 、]*/g, '').replace(/\s+/g, ' ').trim(); }
+function shashinReadEst_(b) {
+  if (!isAdmin_(b.by)) return { ok: false, error: '見積書を読み込めるのは' + admins_().join('・') + 'だけです' };
+  var prompt = 'これは造園会社（庭乃持田園）がお客さんに出した「見積書」です。工事写真の黒板を作るために、作業の中身だけを読み取ってください。' +
+    '【金額・単価・小計・合計・消費税・値引きは絶対に読まず、答えにも入れないでください】次のJSONだけ返してください。' +
+    '{"title":"工事名・件名（取引方法・品名の欄にあることもある）","client":"宛先（「御中」「様」は付けない）","place":"工事場所・受渡場所",' +
+    '"items":[{"cat":"工種・作業名（例：剪定工、伐採、低木刈込、除草工、施肥、土壌改良）","kikaku":"規格・樹種・仕様（例：サクラ H=8m C=120cm、ケヤキ 剪定）。無ければ空","place":"場所・工区・管理番号（例：1号棟 A-西04）。無ければ空","qty":"数量（数字だけ。無ければ空）","unit":"単位（本・㎡・式・株・m・回など）"}]}。' +
+    '一式の表と明細の表の両方があるときは、明細のほうだけを items に入れる（同じ作業を二重に入れない）。諸経費・運搬費・処分費・交通誘導員・値引きなどの経費の行は入れない。見出しの行（1号棟・通学路工区など）は、その下の行の place に入れる。読めない項目は空文字。推測で埋めない。';
+  var parts = [], img = !b.text;
+  if (b.text) parts.push({ text: '【見積書の文字（単価・金額の列は外してある）】\n' + String(b.text).slice(0, 60000) });
+  else if (b.data) parts.push({ inline_data: { mime_type: b.mime || 'application/pdf', data: b.data } });
+  else return { ok: false, error: '見積書がありません' };
+  parts.push({ text: prompt });
+  var j = ai_('見積書読み取り', parts, { claudeOnly: img }) || {};
+  var items = (Array.isArray(j.items) ? j.items : []).map(function (x) { x = x || {}; return { cat: estClean_(x.cat), kikaku: estClean_(x.kikaku), place: estClean_(x.place), qty: String(x.qty == null ? '' : x.qty).normalize('NFKC').replace(/[^\d.]/g, ''), unit: estClean_(x.unit).slice(0, 6) }; })
+    .filter(function (x) { return x.cat && !/(諸経費|経費|消費税|値引|合計|小計|運搬費|処分費|誘導員)/.test(x.cat); }).slice(0, 200);
+  return { ok: true, data: { title: estClean_(j.title), client: estClean_(j.client).replace(/(御中|様)$/, '').trim(), place: estClean_(j.place), items: items } };
 }
 /* 公園報告から送られた指示番号・作業日の回をさがす（無ければ作る） */
 function shashinKaiFor_(site, order, date, rec, by) {
@@ -1802,13 +1893,14 @@ function shashinGet_(a, p) {
   if (a === 'msStatus') return msStatus_();
   if (a === 'msLogin') { if (!isAdmin_(p.by)) return { ok: false, error: '設定は' + admins_().join('・') + 'だけができます' }; return msLoginUrl_(); }
   if (a === 'data') {
-    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {}, tally = {}, all = siteList_();
+    var photos = rows_('shashinPhotos'), counts = {}, shot = [], last = {}, tally = {}, kaiWork = {}, all = siteList_();
     var siteOut = function (s) { return { id: s.id, kind: s.kind, contract: s.contract, name: s.name, state: s.state, aliases: s.aliases, address: s.address, lat: shashinNum_(s.lat), lng: shashinNum_(s.lng) }; };
     photos.forEach(function (r) {
       if (r.state) return;   // 削除・差し替え済みは数えない
       counts[r.siteId] = (counts[r.siteId] || 0) + 1;
       var t = String(r.at || ''); if (t && (!last[r.siteId] || last[r.siteId] < t)) last[r.siteId] = t;
       if (r.itemId) shot.push({ itemId: r.itemId, stage: r.stage, kai: String(r.kai || '') });
+      if (r.kai && r.koshu && String(r.excluded) !== 'true') { var kw = kaiWork[r.kai] || (kaiWork[r.kai] = {}), kn = String(r.koshu), ks = kw[kn] || (kw[kn] = {}); ks[r.stage] = (ks[r.stage] || 0) + 1; }   // 回の中で、工種ごとに撮れた状況
       // 写真の棚（年度 → 種類 → 物件 → 回）の枚数：現場×年度×回
       var ta = String(r.takenAt || r.at || ''); if (/T/.test(ta)) { var d = new Date(ta); if (!isNaN(d)) ta = Utilities.formatDate(d, TZ, 'yyyy-MM-dd HH:mm'); }
       var y = Number(ta.slice(0, 4)), m = Number(ta.slice(5, 7)), fy = y ? (m >= 4 ? y : y - 1) : '';
@@ -1822,9 +1914,10 @@ function shashinGet_(a, p) {
       infos: rows_('shashinInfo').map(function (r) { r.fy = r.fy === '' ? '' : Number(r.fy); r.stages = shashinJson_(r.stages, []); r.koshuList = shashinJson_(r.koshuList, []); r.opts = shashinJson_(r.opts, {}); return r; }),
       boards: rows_('shashinBoards').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: r.boardId, name: r.name, rows: shashinJson_(r.rows, []), by: r.by }; }),
       defaultBoard: prop_('SHASHIN_DEFAULT_BOARD', 'std'),
-      kais: rows_('shashinKai').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: String(r.kaiId), scope: r.scope, fy: Number(r.fy) || '', name: String(r.name || ''), order: String(r.order || '').replace(/^'/, ''), start: String(r.start || '').replace(/^'/, ''), rec: r.rec || '', type: String(r.type || ''), src: String(r.src || ''), sites: String(r.sites || '') }; }),
-      shot: shot, counts: counts, last: last, tally: Object.keys(tally).map(function (k) { return tally[k]; }), admins: admins_() };
+      kais: rows_('shashinKai').filter(function (r) { return r.state !== '削除'; }).map(function (r) { return { id: String(r.kaiId), scope: r.scope, fy: Number(r.fy) || '', name: String(r.name || ''), order: String(r.order || '').replace(/^'/, ''), start: String(r.start || '').replace(/^'/, ''), rec: r.rec || '', type: String(r.type || ''), src: String(r.src || ''), works: shashinJson_(r.works, []), sites: String(r.sites || '') }; }),
+      shot: shot, kaiWork: kaiWork, counts: counts, last: last, tally: Object.keys(tally).map(function (k) { return tally[k]; }), admins: admins_() };
   }
+  if (a === 'koutei') return shashinKoutei_();
   if (a === 'photoData') return shashinPhotoData_(p.fileId);
   if (a === 'zumen') return shashinZumenGet_(p.id);
   if (a === 'remotePoll') return shashinRemotePoll_(p);
@@ -2509,6 +2602,13 @@ function chosaStatus_(b) {   // 案件の状態だけを変える（中身は送
   return { ok: true, id: r.id, status: st };
 }
 function chosaPhotoMap_() { var m = {}; rows_('chosaPhotos').forEach(function (r) { if (r.hash && !m[r.hash]) m[r.hash] = r; }); return m; }
+/* 工事写真（スタッフが使う）へ渡すときは、単価・処分費・税などの金額を外す */
+function chosaNoYen_(txt) {
+  var st = JSON.parse(txt);
+  ['extras', 'taxRate', 'prices', 'totals'].forEach(function (k) { delete st[k]; });
+  (Array.isArray(st.trees) ? st.trees : []).forEach(function (t) { if (t) Object.keys(t).forEach(function (k) { if (/^up/.test(k) || /price|yen|amount/i.test(k)) delete t[k]; }); });
+  return JSON.stringify(st);
+}
 function chosaGet_(a, p) {
   if (a === 'list') {
     var items = rows_('chosa').filter(function (r) { return r.state !== '削除'; }).map(chosaItem_);
@@ -2518,7 +2618,7 @@ function chosaGet_(a, p) {
   if (a === 'get') {
     var r = chosaRow_(p.id);
     if (!r || r.state === '削除') return { ok: false, error: 'この案件は見つかりませんでした（消されたかもしれません）' };
-    try { return { ok: true, data: DriveApp.getFileById(r.fileId).getBlob().getDataAsString('UTF-8'), item: chosaItem_(r) }; }
+    try { var txt = DriveApp.getFileById(r.fileId).getBlob().getDataAsString('UTF-8'); return { ok: true, data: p.noyen ? chosaNoYen_(txt) : txt, item: chosaItem_(r) }; }
     catch (e) { return { ok: false, error: '中身のファイルを開けませんでした：' + e }; }
   }
   if (a === 'photos') {   // h=番号,番号,…（数枚ずつ）→ { 番号: dataURL }
