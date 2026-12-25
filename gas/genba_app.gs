@@ -553,6 +553,7 @@ function doGet(e) {
     if (app === 'yudo') return out_(yudoGet_(a, p));
     if (app === 'shiji') return out_(shijiGet_(a, p));   // 案件（指示書）
     if (app === 'zaizai' && a === 'orders') return out_({ ok: true, orders: rows_('zaizaiOrders') });
+    if (app === 'ninku' && a === 'calSync') return out_(jissekiSync_(jissekiDays_(p.from, p.to), p.dry !== '0'));   // 期間でまとめて確かめる・直す。&dry=0 を付けたときだけ書きかえる
     if (app === 'ai') return aiPage_(a);   // AI窓口の状態（?app=ai&action=status）・つながるかの確認（action=test）
     if (a === 'ping') return out_({ ok: true, model: prop_('GEMINI_MODEL', GEMINI_MODEL), claude: !!prop_('ANTHROPIC_API_KEY', '') });
     if (app === 'yougo' && a === 'data') return out_({ ok: true, terms: rows_('terms'), aliases: rows_('aliases') });
@@ -5318,6 +5319,7 @@ function ninkuPost_(b) {
   try {
     var m = String(b.mode || '');
     if (m === 'kinds') return { ok: true, kinds: ninkuKinds_(), aliases: ninkuAliases_() };
+    if (m === 'calSync') return jissekiSync_(b.dates, !!b.dry);   // 日報を送ったすぐあとに、日報アプリが呼ぶ（金額は関係ないのでログインなし）
     var me = jkMe_(b.token);
     if (me.role !== 'boss' && me.role !== 'office') return { ok: false, error: '親方と事務担当だけが使えます', code: 'role' };
     switch (m) {
@@ -5401,3 +5403,69 @@ function ninkuBoard_(rows, by) {
   PropertiesService.getScriptProperties().setProperty('NINKU_BOARD_AT', now.slice(0, 10));
   return { ok: true, added: n.add, updated: n.upd, boardAt: now.slice(0, 10), jobs: rows_('ninkuJobs').map(ninkuJob_) };
 }
+
+/* ================================================================
+ *  「日報実績」カレンダーの人工を、日報に名前がある人の数に合わせる
+ *  ・予定（「現場名 人工3.8」）を作るのは日報のGAS。そちらは日報を書いた人の分だけを足しているので、
+ *    名前があるのに本人の日報がない人の分を足して、数字だけを書き直す（予定を作る・消すことはしない）
+ *  ・足し方は日報の集計（lib/ninku_core.js の addMissing）と同じ。直すときは両方直す
+ *  ・何度やっても同じ結果になる。あとから本人が日報を出したら、本人の人工に置きかわる
+ * ================================================================ */
+function jissekiDays_(from, to) {
+  var ok = /^\d{4}-\d\d-\d\d$/, out = []; if (!ok.test(from || '')) return out; if (!ok.test(to || '')) to = from;
+  for (var d = from; d <= to && out.length < 62; d = addDays_(d, 1)) out.push(d);
+  return out;
+}
+function jissekiPerson_(n) { return String(n || '').trim().replace(/(くん|さん|君)$/, ''); }
+function jissekiMissing_(recs) {
+  var r2 = function (v) { return Math.round(v * 100) / 100; }, tot = {}, days = {}, want = {}, out = [];
+  recs.forEach(function (r) { var k = r.date + '|' + jissekiPerson_(r.author); tot[k] = (tot[k] || 0) + r.ninku; var d = r.date + '|' + r.con + '|' + r.site; (days[d] = days[d] || []).push(r); });
+  Object.keys(days).sort().forEach(function (k) {
+    var rs = days[k], wrote = {}, m = {};
+    rs.forEach(function (r) { wrote[jissekiPerson_(r.author)] = 1; });
+    rs.forEach(function (r) { r.names.forEach(function (n) { if (!wrote[n]) m[n] = 1; }); });
+    var ns = rs.map(function (r) { return r.ninku; }).sort(function (a, b) { return a - b; }), h = ns.length >> 1, med = ns.length % 2 ? ns[h] : (ns[h - 1] + ns[h]) / 2;
+    if (med > 0) Object.keys(m).forEach(function (n) { var t = rs[0].date + '|' + n; (want[t] = want[t] || []).push({ n: n, r: rs[0], v: med }); });
+  });
+  Object.keys(want).sort().forEach(function (t) {
+    var ws = want[t], room = Math.max(0, 1 - (tot[t] || 0)), all = ws.reduce(function (s, w) { return s + w.v; }, 0), q = all > room ? room / all : 1;
+    ws.forEach(function (w) { var v = r2(w.v * q); if (v) out.push({ date: w.r.date, site: w.r.site, author: w.n, ninku: v }); });
+  });
+  return out;
+}
+function jissekiRows_(want) {
+  var ss = SpreadsheetApp.openById(prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID)), v = ss.getSheetByName('日報データ').getDataRange().getValues(), h = v[0].map(String), c = {}, out = [];
+  ['日付', '作成者', '委託', '現場名', '人工', '作業人員', '途中合流', '応援'].forEach(function (k) { c[k] = h.indexOf(k); if (c[k] < 0) throw new Error('日報データに「' + k + '」の列がありません'); });
+  for (var i = 1; i < v.length; i++) {
+    var d = v[i][c['日付']]; d = d instanceof Date ? Utilities.formatDate(d, ss.getSpreadsheetTimeZone() || TZ, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10);
+    if (!want[d]) continue;
+    out.push({ date: d, author: String(v[i][c['作成者']] || ''), con: String(v[i][c['委託']] || ''), site: String(v[i][c['現場名']] || '').trim(), ninku: Number(v[i][c['人工']]) || 0,
+      names: [c['作業人員'], c['途中合流'], c['応援']].map(function (x) { return String(v[i][x] || ''); }).join('・').split(/[・、,，\s]+/).map(jissekiPerson_).filter(Boolean) });
+  }
+  return out;
+}
+function jissekiSync_(dates, dry) {
+  var want = {}, ds; (dates || []).forEach(function (d) { d = String(d).slice(0, 10); if (/^\d{4}-\d\d-\d\d$/.test(d)) want[d] = 1; });
+  ds = Object.keys(want).sort().slice(0, 62); if (!ds.length) return { ok: false, error: '日付がありません' };
+  var cal = calByName_(prop_('JISSEKI_CALENDAR', '日報実績')); if (!cal) return { ok: false, error: '「日報実績」のカレンダーが見つかりません' };
+  var recs = jissekiRows_(want), sum = {}, key = function (d, s) { return d + '|' + nameKey_(s); };
+  recs.forEach(function (r) { var k = key(r.date, r.site), o = sum[k] = sum[k] || { n: 0, add: [] }; o.n += r.ninku; });
+  jissekiMissing_(recs).forEach(function (m) { var o = sum[key(m.date, m.site)]; o.n += m.ninku; o.add.push(m.author + m.ninku); });
+  var tz = Session.getScriptTimeZone() || TZ, seen = {}, evs = [], near = dayGap_(ds[0], ds[ds.length - 1]) <= ds.length + 7;
+  (near ? [[ds[0], ds[ds.length - 1]]] : ds.map(function (d) { return [d, d]; })).forEach(function (w) {   // 終日の予定は時差で前後の日にずれて出ることがあるので、前後1日広く読んで日付で選ぶ
+    cal.getEvents(day_(addDays_(w[0], -1)), day_(addDays_(w[1], 2))).forEach(function (ev) { var id = ev.getId(); if (seen[id] || !ev.isAllDayEvent()) return; seen[id] = 1; evs.push(ev); });
+  });
+  var changed = [], checked = 0;
+  evs.forEach(function (ev) {
+    var d = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd'), t = String(ev.getTitle() || ''), m = t.match(/^([\s\S]*?)(\s*人工\s*)([\d.]+)\s*$/); if (!want[d] || !m) return;
+    var o = sum[key(d, m[1])]; if (!o) return; checked++;
+    var n = String(Math.round(o.n * 10) / 10), desc = String(ev.getDescription() || ''), nd = desc.replace(/総人工：[\d.]+/, '総人工：' + n).replace(/\n?日報なしの人：[^\n]*/g, '') + (o.add.length ? '\n日報なしの人：' + o.add.join('・') : '');
+    if (n === m[3] && nd === desc) return;
+    changed.push({ date: d, site: m[1], from: m[3], to: n, add: o.add.join('・') });
+    if (dry) return;
+    if (n !== m[3]) ev.setTitle(m[1] + m[2] + n);
+    if (nd !== desc) ev.setDescription(nd);
+  });
+  return { ok: true, dry: !!dry, checked: checked, changed: changed };
+}
+function dayGap_(a, b) { return Math.round((day_(b) - day_(a)) / 864e5); }
