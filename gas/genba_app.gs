@@ -73,6 +73,7 @@ var SHEETS = {
   quizProg:  { name: '知識クイズの進み具合', head: ['key', 'staffId', 'name', 'hen', 'lv', 'summary', 'state', 'updatedAt'] },   // 1人×1編で1行。summary＝親方が見る集計、state＝本人の記録（別の端末で続きをするため）
   ninkuKinds: { name: '人工の分け方', head: ['rid', 'kind', 'job', 'by', 'at'] },   // 日報の集計で、定期・単発を手で直した分だけ（日報1件＝1行。ほかは作業の言葉から自動）
   ninkuJobs: { name: '原価の案件', head: ['id', 'src', 'name', 'cust', 'short', 'branch', 'kind', 'amount', 'dateFrom', 'dateTo', 'dueDate', 'status', 'g', 'site', 'other', 'hide', 'by', 'at', 'updatedBy', 'updatedAt'] },   // BOARDの案件と、手で入れた契約。g＝結びつけた現場（空なら名前から自動）、other＝材料・外注など。金額が入っているので、読めるのは親方・事務担当だけ
+  ninkuSet:  { name: '原価の設定', head: ['key', 'value', 'by', 'at'] },   // unit＝1人工の原価。金額なので、このプログラム（公開される）には書かず、ここにだけ置く
   quizFlags: { name: '知識クイズの指摘', head: ['id', 'hen', 'pid', 'qi', 'point', 'question', 'memo', 'staffId', 'name', 'state', 'at', 'doneBy', 'doneAt'] }   // 「この問題おかしい」
 };
 var JSON_COLS = ['stops', 'items', 'steps', 'notes'];
@@ -5326,11 +5327,12 @@ function ninkuPost_(b) {
       case 'board':    return withLockRaw_(function () { return ninkuBoard_(b.rows, me.disp); });
       case 'unit':
         var u = Math.round(Number(b.unit)); if (!(u >= 1000 && u <= 200000)) return { ok: false, error: '1人工の原価は、1,000円から200,000円の間で入れてください' };
-        PropertiesService.getScriptProperties().setProperty('NINKU_UNIT', String(u)); return { ok: true, unit: u };
+        return withLockRaw_(function () { upsert_('ninkuSet', 'key', '', { key: 'unit', value: u, by: me.disp, at: now_() }, me.disp); return { ok: true, unit: ninkuUnit_() }; });
       default: return { ok: false, error: 'unknown mode: ninku:' + m };
     }
   } catch (err) { return { ok: false, error: err.message || String(err), code: err.auth ? 'auth' : '' }; }
 }
+function ninkuUnit_() { var r = rows_('ninkuSet').filter(function (x) { return x.key === 'unit'; })[0]; return r ? Number(String(r.value).replace(/[^\d.]/g, '')) || 0 : 0; }
 function ninkuKinds_() { var o = {}; rows_('ninkuKinds').forEach(function (r) { if (r.kind) o[String(r.rid)] = { kind: r.kind, job: String(r.job || '') }; }); return o; }
 function ninkuAliases_() {   // { 現場名: { name, list: [別名…] } }
   var o = {};
@@ -5343,7 +5345,7 @@ function ninkuJob_(r) {
 }
 function ninkuInit_(b, me) {
   var since = /^\d{4}-\d\d-\d\d$/.test(b.since || '') ? b.since : (Number(ymd_(new Date()).slice(0, 4)) - 2) + '-04-01', d = ninkuDisposal_(since);
-  return { ok: true, me: { disp: me.disp, role: me.role }, unit: Number(prop_('NINKU_UNIT', '0')) || 0, jobs: rows_('ninkuJobs').map(ninkuJob_), disposal: d.list, disposalError: d.error || '', boardAt: prop_('NINKU_BOARD_AT', ''), kinds: ninkuKinds_(), now: now_() };
+  return { ok: true, me: { disp: me.disp, role: me.role }, unit: ninkuUnit_(), jobs: rows_('ninkuJobs').map(ninkuJob_), disposal: d.list, disposalError: d.error || '', boardAt: prop_('NINKU_BOARD_AT', ''), kinds: ninkuKinds_(), now: now_() };
 }
 function zaizaiBook_() {
   var id = prop_('ZAIZAI_SHEET_ID', ''); if (id) { try { return SpreadsheetApp.openById(id); } catch (e) {} }

@@ -655,7 +655,6 @@ async function boot(){
 }
 /* ===== 現場・季節・原価（分け方の計算は lib/ninku_core.js） ===== */
 const NC=window.NinkuCore, GENBA_URL='https://script.google.com/macros/s/AKfycbzCkxdDCT3hnSEbtpcbQcvOcsehvX5pLUzZ8xFBIxQ40qvRmwmnixJ3q_vEr7X0v-vm7A/exec';
-const UNIT0=26000;   // 1人工の原価を決めるまでの仮の値
 const $id=x=>document.getElementById(x), n1=v=>(Math.round(v*10)/10).toLocaleString(), yen=v=>Math.round(v).toLocaleString()+'円', md=d=>(+d.slice(5,7))+'/'+(+d.slice(8,10)), ym=d=>(+d.slice(0,4))+'年'+(+d.slice(5,7))+'月';
 const attr=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 const lsG=(k,d)=>{ try{ const v=localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch(e){ return d; } }, lsS=(k,v)=>{ try{ if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
@@ -663,13 +662,12 @@ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(
 let prevRecs=[], prevFY=null, KD={kinds:{},aliases:{}}, MN=null, mnErr='', ANA={}, TAB='rank', GKEY='', rankAll=false;
 const V=Object.assign({rank:'all',season:'teiki',check:'cal',money:'teiki'},lsG('nd_view',{}));
 const setV=(k,v)=>{ V[k]=v; lsS('nd_view',V); };
-const useMiss=()=>lsG('nd_missing',true)!==false;
 const ADM=()=>!!(MN&&MN.ok);
 async function gpost(o,ms){ const r=await (await fetch(GENBA_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({app:'ninku',token:lsG('tc_token','')||'',...o}),signal:AbortSignal.timeout?AbortSignal.timeout(ms||40000):undefined})).json(); return r; }
 
 /* 計算（同じ材料なら使い回す） */
 function dirty(){ ANA={}; }
-function optBase(){ return {kinds:KD.kinds,aliases:KD.aliases,missing:useMiss()}; }
+function optBase(){ return {kinds:KD.kinds,aliases:KD.aliases}; }
 function groupsFor(name,opt,recs){ return ANA[name]||(ANA[name]=NC.summarize(recs,Object.assign(optBase(),opt||{}))); }
 const inSel=x=>!siteSel||siteMatch(x.r.site)||siteMatch(x.g.name);
 function gView(){ const f=$id('pFrom').value,t=$id('pTo').value; return groupsFor('v',{inPeriod:d=>(!f||d>=f)&&(!t||d<=t),inSite:inSel},cur); }   // 期間と現場の絞り込みが効く
@@ -678,7 +676,7 @@ function gFull(){ return groupsFor('f',{},cur); }
 function gPrev(){ return groupsFor('p',{},prevRecs); }
 function gBoth(){ return groupsFor('b',{},prevRecs.concat(cur)); }
 const pick=(o,v)=>v==='teiki'?o.teiki:v==='tanpatsu'?o.tanpatsu:o.total;
-function acc(){ if(!ADM()) return null; return ANA.m||(ANA.m=NC.accounts({fy:curFY,groups:gBoth(),jobs:MN.jobs,disposal:MN.disposal,unit:MN.unit||UNIT0,aliases:KD.aliases,today:today(),prevReady:prevFY===curFY-1&&prevRecs.length>0})); }
+function acc(){ if(!ADM()||!MN.unit) return null; return ANA.m||(ANA.m=NC.accounts({fy:curFY,groups:gBoth(),jobs:MN.jobs,disposal:MN.disposal,unit:MN.unit,aliases:KD.aliases,today:today(),prevReady:prevFY===curFY-1&&prevRecs.length>0})); }
 
 /* 開け閉めを覚える折りたたみ */
 const fold=(id,t,inner,open,r)=>`<details class="fd" data-f="${id}"${lsG('nd_open',{})[id]??open?' open':''}><summary>${t}${r?`<span class="r">${r}</span>`:''}</summary><div class="in">${inner}</div></details>`;
@@ -703,15 +701,14 @@ function drawRank(){
   $id('rankMore').innerHTML=(O.length?fold('other','会社・研修など（現場以外）',O.map(o=>`<button class="gr" data-g="${attr(o.key)}"><span class="gn">${esc(o.name)}</span><span class="gv">${n1(o.total)}<small>人工</small></span></button>`).join(''),false,n1(O.reduce((s,o)=>s+o.total,0))+'人工'):'')
     +fold('month','月ごと・種類ごと','<div id="monthBars"></div><div style="height:14px"></div><div id="catBars"></div>',false)
     +fold('old','前の年度もふくめて現場をさがす','<div class="search-bar"><input id="q" placeholder="現場名を入力（例：かしの木台）" autocomplete="off"></div><div class="res" id="res"></div><div id="siteAnalysis"></div>',false)
-    +fold('how','数え方',`<label class="chk"><input type="checkbox" id="cMiss"${useMiss()?' checked':''}><span>日報を書いていない人の分も、見込みで数える</span></label>
-      <div class="why">ほかの人の日報に名前があるのに、本人の日報がない人の分です。その日その現場の人工のまんなかの値を足します。1日の合計が1人工を超える分は足しません。<br>
+    +fold('how','数え方',`<div class="why" style="margin:0"><b>日報なしの人</b>：親方のように本人の日報がなくても、ほかの人の日報に名前があれば人工に入れています。その日その現場で日報を書いた人の、まんなかの人工と同じにします。1人の合計は1日1人工までで、同じ日に何か所も名前があるときは分けて入れます。<br>
       <b>定期</b>：年間の管理・委託と、季節のお手入れ（除草・刈込・剪定・消毒など）<br><b>単発</b>：伐採・植替え・補修・作庭など、別に見積を出す工事<br>
       作業内容の言葉から自動で分けています。公共の委託は、伐採も指示の1つなので定期に入れます。違っているものは、現場を開いて回を押すと直せます（親方・事務担当）。</div>`,false);
   bars($id('monthBars'),aggBy(f,x=>x.date.slice(0,7)).sort((a,b)=>a[0]<b[0]?-1:1),false,false); bars($id('catBars'),aggBy(f,x=>x.cat),true,false);
 }
 function drawKpis(){
   const G=gView(), s=k=>G.reduce((a,o)=>a+o[k],0), oth=G.filter(o=>o.type==='other').reduce((a,o)=>a+o.total,0), v=filterPeriod(bySite(cur)), e=s('est');
-  $id('kpis').innerHTML=[['','総人工',s('total'),e>.04?`見込み ${n1(e)}`:`日報 ${v.length}件`],['','定期',s('teiki'),`${G.filter(o=>o.teiki>.04).length}か所`],['one','単発',s('tanpatsu'),`${G.filter(o=>o.tanpatsu>.04).length}か所`],['etc','会社ほか',oth,`現場以外`]]
+  $id('kpis').innerHTML=[['','総人工',s('total'),e>.04?`日報なし ${n1(e)}`:`日報 ${v.length}件`],['','定期',s('teiki'),`${G.filter(o=>o.teiki>.04).length}か所`],['one','単発',s('tanpatsu'),`${G.filter(o=>o.tanpatsu>.04).length}か所`],['etc','会社ほか',oth,`現場以外`]]
     .map(([c,l,n,t])=>`<div class="kpi ${c}"><div class="n tnum">${n1(n)}</div><div class="l">${l}</div><div class="s">${t}</div></div>`).join('');
 }
 
@@ -739,7 +736,7 @@ function drawG(){
   const sites=Object.entries(o.sites).filter(x=>x[0]).sort((a,b)=>b[1].total-a[1].total), mx=sites.length?sites[0][1].total:1;
   const A=acc(), mine=A?A.accounts.filter(a=>a.g===GKEY):[], none=A?A.noAmount.filter(a=>a.g===GKEY):[], wait=A?A.noWork.filter(j=>j.gname&&(j.gname===o.name||Object.keys(o.sites).includes(j.gname))):[];
   pg.innerHTML=`<div class="gp-h"><button data-a="back">‹ 戻る</button><b>${esc(o.name)}</b></div>
-   <div class="sum3"><div><b>${n1(o.total)}</b>${curFY}年度の人工</div><div><b>${o.dayCount}</b>作業した日</div><div><b>${p?n1(p.total):'−'}</b>去年度</div></div>${o.est>.04?`<div class="why">日報 ${n1(o.total-o.est)} ＋ 日報のない人の見込み ${n1(o.est)}</div>`:''}`
+   <div class="sum3"><div><b>${n1(o.total)}</b>${curFY}年度の人工</div><div><b>${o.dayCount}</b>作業した日</div><div><b>${p?n1(p.total):'−'}</b>去年度</div></div>${o.est>.04?`<div class="why">日報 ${n1(o.total-o.est)} ＋ 日報なしの人 ${n1(o.est)}</div>`:''}`
    +(o.type==='other'?'':fold('g_te','定期',`<div class="s4">${SEA.map(k=>`<div class="${s[k]?'':'z'}">${k}<b>${s[k]?n1(s[k]):'−'}</b>${ps[k]?'去年 '+n1(ps[k]):'&nbsp;'}</div>`).join('')}</div>${te.map((r,i)=>rdHTML(r,i)).join('')||'<div class="note">この年度の定期の作業はありません。</div>'}`,true,n1(o.teiki)+'人工')
    +(ta.length?fold('g_ta','単発',ta.map((r,i)=>rdHTML(r,te.length+i)).join(''),true,n1(o.tanpatsu)+'人工'):'')
    +(A?fold('g_mn','原価',mine.map(a=>acHTML(a,0,0,true)).join('')+none.map(a=>`<div class="why" style="margin:0 0 10px"><b>${a.kind||'この現場'}の ${n1(a.ninku)}人工は、金額がまだありません。</b></div>`).join('')+(wait.length?`<div class="why" style="margin-bottom:8px">日報がまだない案件</div>`+wait.map(j=>`<button class="rd one" data-job="${attr(j.id)}"><span class="a">${esc(j.name)}</span><span class="nk" style="font-size:14px">${yen(j.amount)}</span></button>`).join(''):'')+`<button class="btn2" data-a="addJob">金額を入れる</button>`,true):'')
@@ -758,10 +755,10 @@ function roundItems(r){ const o=gFull().find(x=>x.key===GKEY); if(!o) return [];
 let CR=null;
 function openRound(r){
   CR=r; const xs=roundItems(r), other=r.kind==='定期'?'単発':'定期', js=ADM()&&r.kind==='単発'?jobsOf(GKEY):[];
-  showModal(`<div class="dl-title">${r.from===r.to?md(r.from):md(r.from)+'〜'+md(r.to)}　${r.kind}　${n1(r.ninku)}人工</div><div class="why" style="margin:-6px 0 10px">${esc(r.words.join('・'))}${r.est>.04?`${r.words.length?'<br>':''}日報 ${n1(r.ninku-r.est)} ＋ 見込み ${n1(r.est)}`:''}</div>`
+  showModal(`<div class="dl-title">${r.from===r.to?md(r.from):md(r.from)+'〜'+md(r.to)}　${r.kind}　${n1(r.ninku)}人工</div><div class="why" style="margin:-6px 0 10px">${esc(r.words.join('・'))}${r.est>.04?`${r.words.length?'<br>':''}日報 ${n1(r.ninku-r.est)} ＋ 日報なしの人 ${n1(r.est)}`:''}</div>`
    +(js.length?`<div class="fm"><label>どの見積の工事か</label><select id="rJob"><option value="">${r.job?'結びつけを外す':'えらんでください（いまは自動）'}</option>${js.map(j=>`<option value="${attr(j.id)}"${j.id===r.job?' selected':''}>${esc(j.name)}（${yen(j.amount)}）</option>`).join('')}</select></div>`:'')
    +(ADM()?`<button class="btn2" data-a="allKind" data-k="${other}">この回をまるごと${other}にする</button>${r.hand?'<button class="btn2" data-a="allKind" data-k="">自動の分け方に戻す</button>':''}<div style="height:14px"></div>`:'')
-   +xs.map(x=>x.r.est?`<div class="rp"><div class="w" style="cursor:default"><b>${md(x.r.date)}　${esc(x.r.author)}</b>　${x.r.ninku}人工<span>日報なし（見込み）</span></div></div>`:`<div class="rp"><div class="w" data-rid="${attr(x.r.rid)}"><b>${md(x.r.date)}　${esc(x.r.author)}</b>　${x.r.ninku}人工${x.t>.01&&x.t<.99?`<span>定期 ${n1(x.r.ninku*x.t)}・単発 ${n1(x.r.ninku*(1-x.t))} に分けています</span>`:''}<span>${esc(String(x.r.work||'作業内容の記入なし').replace(/\s+/g,' '))}</span></div>${ADM()?`<div class="kd" data-kr="${attr(x.r.rid)}"><button data-k="定期" class="${x.t>.99?'on':''}">定期</button><button data-k="単発" class="one ${x.t<.01?'on':''}">単発</button></div>`:''}</div>`).join(''));
+   +xs.map(x=>x.r.est?`<div class="rp"><div class="w" style="cursor:default"><b>${md(x.r.date)}　${esc(x.r.author)}</b>　${x.r.ninku}人工<span>日報なし（ほかの人の日報に名前あり）</span></div></div>`:`<div class="rp"><div class="w" data-rid="${attr(x.r.rid)}"><b>${md(x.r.date)}　${esc(x.r.author)}</b>　${x.r.ninku}人工${x.t>.01&&x.t<.99?`<span>定期 ${n1(x.r.ninku*x.t)}・単発 ${n1(x.r.ninku*(1-x.t))} に分けています</span>`:''}<span>${esc(String(x.r.work||'作業内容の記入なし').replace(/\s+/g,' '))}</span></div>${ADM()?`<div class="kd" data-kr="${attr(x.r.rid)}"><button data-k="定期" class="${x.t>.99?'on':''}">定期</button><button data-k="単発" class="one ${x.t<.01?'on':''}">単発</button></div>`:''}</div>`).join(''));
 }
 async function setKinds(items,msg){
   const before=KD.kinds; KD.kinds={...before}; items.forEach(x=>{ if(x.kind) KD.kinds[x.rid]={kind:x.kind,job:x.job||''}; else delete KD.kinds[x.rid]; }); dirty(); render();   // 先に画面を変え、裏で送る
@@ -784,9 +781,10 @@ function drawMoney(){
   const el=$id('moneyIn'); if(TAB!=='money') return;
   if(!lsG('tc_token','')||(MN&&MN.code==='auth')){ if(!$id('lgPin')) drawLogin(el); return; }
   if(!MN||!MN.ok){ el.innerHTML=mnErr||MN?`<div class="box"><div class="note" style="margin:0">${esc(jaErr((MN&&MN.error)||mnErr,'金額を読み込めませんでした。電波のよい所でもう一度お試しください。'))}</div>${MN&&MN.code==='role'?'':'<button class="btn2" data-a="mnRetry">もう一度読む</button>'}</div>`:'<div class="loading">読み込み中…</div>'; return; }
+  if(!MN.unit){ el.innerHTML='<div class="box"><h2>はじめに、1人工の原価を決めます</h2><div class="note" style="margin:0">1人が1日働いたときにかかるお金です。あとから変えられます。</div><button class="btn1" data-a="unit">1人工の原価を入れる</button></div>'; return; }
   const A=acc(), sel=a=>!siteSel||siteMatch(a.site)||siteMatch(a.subSite||'')||siteMatch(a.name||''), T=A.accounts.filter(a=>a.kind==='定期'&&sel(a)), S=A.accounts.filter(a=>a.kind==='単発'&&sel(a)), L=(V.money==='teiki'?T:S).slice().sort((a,b)=>(a.fcRate??a.rate??9)-(b.fcRate??b.rate??9)), non=A.noAmount.filter(sel).filter(a=>a.ninku>=1), won=MN.jobs.length;
   const now=L.filter(a=>!a.term||a.to>=today()), fin=L.filter(a=>a.term&&a.to<today());
-  el.innerHTML=`<div class="unit"><span>1人工の原価</span><b>${yen(MN.unit||UNIT0)}</b>${MN.unit?'':'<span class="chip thin">仮</span>'}<button data-a="unit">変える</button></div>`
+  el.innerHTML=`<div class="unit"><span>1人工の原価</span><b>${yen(MN.unit)}</b><button data-a="unit">変える</button></div>`
    +(won?'':`<div class="box"><h2>はじめに、BOARDの案件を読み込みます</h2><div class="note" style="margin:0">BOARDの「案件」を書き出したExcelを選ぶと、契約の金額と「年間・個別」の区分が入ります。</div><button class="btn1" data-a="board">BOARDの書き出しを選ぶ</button></div><div style="height:12px"></div>`)
    +`<div class="seg" id="segMoney"><button data-v="teiki" class="${V.money==='teiki'?'on':''}">定期（${T.length}）</button><button data-v="tanpatsu" class="${V.money==='teiki'?'':'on'}">単発（${S.length}）</button></div>`
    +`<div class="lg" style="margin-bottom:10px"><span><i style="background:var(--leaf2)"></i>人工</span><span><i style="background:#8C7A5C"></i>処分費</span><span><i style="background:#B9B3A6"></i>その他</span><span><i style="background:var(--soft);border:1px solid var(--line)"></i>残り</span></div>`
@@ -795,13 +793,13 @@ function drawMoney(){
    +(A.noWork.length?fold('m_wk','日報がまだない案件',`<div class="why" style="margin:0 0 6px">受注しているのに、結びつく日報がないものです。これからの工事か、日報の作業内容から分からなかったものです。</div>`+A.noWork.map(j=>`<button class="rd one" data-job="${attr(j.id)}"><span class="a">${esc(j.name)}</span><span class="nk" style="font-size:14px">${yen(j.amount)}</span><span class="b">${esc(j.gname||j.cust)}</span></button>`).join(''),false,A.noWork.length+'件'):'')
    +(A.noSite.length?fold('m_st','どの現場か分からない案件',`<div class="why" style="margin:0 0 6px">押すと現場を選べます。</div>`+A.noSite.map(j=>`<button class="rd one" data-job="${attr(j.id)}"><span class="a">${esc(j.name)}</span><span class="nk" style="font-size:14px">${yen(j.amount)}</span><span class="b">${esc(j.cust)}</span></button>`).join(''),false,A.noSite.length+'件'):'')
    +(won?fold('m_bd','BOARDの案件を新しくする',`<div class="why" style="margin:0">最後に読み込んだ日：${esc(MN.boardAt||'まだ')}。BOARDの「案件」を書き出したExcelを選ぶと、金額と受注の状態が新しくなります。こちらで決めた現場や「その他の費用」は残ります。</div><button class="btn2" data-a="board">BOARDの書き出しを選ぶ</button>`,false,MN.boardAt||''):'')
-   +fold('m_how','計算のしかた',`<div class="why" style="margin:0">残り ＝ 請求の金額（税抜）− 人工 × ${yen(MN.unit||UNIT0)} − 処分費 − その他の費用<br>・処分費は、残材処分の記録の金額です。日付がいちばん近い回に入れています。${A.lostDisposal?`現場が分からない分が${yen(A.lostDisposal)}あります。`:''}<br>・材料、外注、機械のレンタル、交通誘導員は、日報から分かりません。案件を押して「その他の費用」に入れてください。<br>・事務所の経費や車の維持費は、残りの中から出ます。<br>・「年の終わりの見込み」は、残りの期間に去年と同じだけかかった場合の残りです。${MN.disposalError?'<br><b>'+esc(MN.disposalError)+'</b>':''}</div>`,false);
+   +fold('m_how','計算のしかた',`<div class="why" style="margin:0">残り ＝ 請求の金額（税抜）− 人工 × ${yen(MN.unit)} − 処分費 − その他の費用<br>・処分費は、残材処分の記録の金額です。日付がいちばん近い回に入れています。${A.lostDisposal?`現場が分からない分が${yen(A.lostDisposal)}あります。`:''}<br>・材料、外注、機械のレンタル、交通誘導員は、日報から分かりません。案件を押して「その他の費用」に入れてください。<br>・事務所の経費や車の維持費は、残りの中から出ます。<br>・「年の終わりの見込み」は、残りの期間に去年と同じだけかかった場合の残りです。${MN.disposalError?'<br><b>'+esc(MN.disposalError)+'</b>':''}</div>`,false);
 }
 function openAc(i){
   const a=acc().accounts[i]; if(!a) return; const kin=a.jobs.length>1;
   showModal(`<div class="dl-title">${esc(a.subSite||a.site)}<br><span style="font-weight:400;font-size:13px;color:var(--bark)">${a.kind}　${a.from===a.to?a.from:a.from+' 〜 '+a.to}</span></div>
-   <table class="tb2"><tr><td>金額（税抜）</td><td>${yen(a.amount)}</td></tr><tr><td>人工　${n1(a.ninku)} × ${yen(MN.unit||UNIT0)}${a.est>.04?`<br><small style="color:var(--bark)">うち日報のない人の見込み ${n1(a.est)}</small>`:''}</td><td>${minus(a.labor)}</td></tr><tr><td>処分費${a.free?`<br><small style="color:var(--bark)">金額のない伝票が${a.free}件あります</small>`:''}</td><td>${minus(a.disposal)}</td></tr><tr><td>その他の費用</td><td>${minus(a.other)}</td></tr><tr class="tt"${a.rest<0?' style="color:var(--warn)"':''}><td>残り${a.amount?`（${Math.round(a.rate*100)}%）`:''}</td><td>${yen(a.rest)}</td></tr></table>
-   ${a.per!=null?`<div class="why">1人工あたり ${yen(a.per)}（処分費とその他を引いたあと）。${a.rest>0?`赤字になるまで、あと${n1(a.rest/(MN.unit||UNIT0))}人工。`:''}</div>`:''}
+   <table class="tb2"><tr><td>金額（税抜）</td><td>${yen(a.amount)}</td></tr><tr><td>人工　${n1(a.ninku)} × ${yen(MN.unit)}${a.est>.04?`<br><small style="color:var(--bark)">うち日報なしの人 ${n1(a.est)}</small>`:''}</td><td>${minus(a.labor)}</td></tr><tr><td>処分費${a.free?`<br><small style="color:var(--bark)">金額のない伝票が${a.free}件あります</small>`:''}</td><td>${minus(a.disposal)}</td></tr><tr><td>その他の費用</td><td>${minus(a.other)}</td></tr><tr class="tt"${a.rest<0?' style="color:var(--warn)"':''}><td>残り${a.amount?`（${Math.round(a.rate*100)}%）`:''}</td><td>${yen(a.rest)}</td></tr></table>
+   ${a.per!=null?`<div class="why">1人工あたり ${yen(a.per)}（処分費とその他を引いたあと）。${a.rest>0?`赤字になるまで、あと${n1(a.rest/MN.unit)}人工。`:''}</div>`:''}
    ${a.fcNinku>0?`<div class="why">残りの期間に去年と同じ ${n1(a.fcNinku)}人工かかると、年の終わりの残りは ${yen(a.fcRest)}（${Math.round(a.fcRate*100)}%）です。</div>`:''}
    ${a.unbilled?`<div class="why">このあとに、まだ請求していない ${n1(a.unbilled)}人工があります。</div>`:''}
    ${a.autoLink?`<div class="why">作業内容と時期から、自動で結びつけました。違うときは、現場を開いて回を押すと選び直せます。</div>`:''}
@@ -831,7 +829,7 @@ async function saveJob(o,btn,msg){
 }
 async function saveJobNow(o,msg){ try{ const r=await gpost({mode:'saveJob',job:o}); if(!r.ok) throw new Error(r.error); MN.jobs=r.jobs; dirty(); render(); toast(msg); }catch(e){ toast('元に戻せませんでした。もう一度お試しください'); } }
 function openUnit(){
-  showModal(`<div class="dl-title">1人工の原価</div><form class="fm" id="uf"><div class="why" style="margin:0">1人が1日働いたときに会社にかかるお金です。日当に、社会保険の会社負担や、道具・車の分をどこまで入れるかは、ともさんの考え方で決めてください。全部の計算がこの金額になります。</div><label>円（1人工）</label><input id="uV" inputmode="numeric" value="${(MN.unit||UNIT0).toLocaleString()}"><button class="btn1" type="submit">保存する</button></form>`,true);
+  showModal(`<div class="dl-title">1人工の原価</div><form class="fm" id="uf"><div class="why" style="margin:0">1人が1日働いたときに会社にかかるお金です。日当に、社会保険の会社負担や、道具・車の分をどこまで入れるかは、ともさんの考え方で決めてください。全部の計算がこの金額になります。</div><label>円（1人工）</label><input id="uV" inputmode="numeric" value="${MN.unit?MN.unit.toLocaleString():''}"><button class="btn1" type="submit">保存する</button></form>`,true);
   $id('uf').onsubmit=e=>{ e.preventDefault(); const v=Number($id('uV').value.normalize('NFKC').replace(/[^\d]/g,'')), old=MN.unit; busyBtn($id('uf').querySelector('.btn1'),()=>saveUnit(v,old)); };
 }
 async function saveUnit(v,old){ try{ const r=await gpost({mode:'unit',unit:v}); if(!r.ok) throw new Error(r.error); MN.unit=r.unit; dirty(); closeModal(); render(); toast('1人工を '+yen(r.unit)+' にしました',old&&old!==v?()=>saveUnit(old,0):null); }catch(e){ toast(/[ぁ-ん]/.test(e.message||'')?e.message:'保存できませんでした。もう一度お試しください'); } }
@@ -901,8 +899,7 @@ document.addEventListener('click',e=>{
   }
 });
 document.addEventListener('change',e=>{
-  if(e.target.id==='cMiss'){ lsS('nd_missing',e.target.checked); dirty(); render(); }
-  else if(e.target.id==='cCmp'){ lsS('nd_cmp',e.target.checked); drawSeason(); }
+  if(e.target.id==='cCmp'){ lsS('nd_cmp',e.target.checked); drawSeason(); }
   else if(e.target.id==='rJob'){ const j=e.target.value, xs=roundItems(CR).filter(x=>x.r.rid); closeModal(); setKinds(xs.map(x=>({rid:x.r.rid,kind:'単発',job:j})),j?'見積と結びつけました':'結びつけを外しました'); }
 });
 function drawCheck(){ if(V.check==='refl'&&$id('reflTab').hidden) V.check='cal'; segSync('segCheck',V.check); ['cal','missing','refl'].forEach(k=>$id(k).hidden=k!==V.check); }
