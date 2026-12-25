@@ -6153,11 +6153,12 @@ Object.assign(window.KUWASHII, {
   var depth = 0;
   function go(n) { if (cur() === n) render(); else { depth++; location.hash = n; } }
   function replace(n) { try { history.replaceState(null, '', '#' + n); } catch (e) { location.hash = n; } render(); window.scrollTo(0, 0); }
-  function back() { if (cur() === 'home') return; if (depth > 0) { depth--; history.back(); } else replace('home'); }
+  var FROM_YOMI = new URLSearchParams(location.search).get('yomi');   // 社内学習（gakushu.html）から、読み物を直接開いたとき
+  function back() { if (cur() === 'home') return; if (depth > 0) { depth--; history.back(); } else if (FROM_YOMI) location.href = 'gakushu.html'; else replace('home'); }
   window.addEventListener('hashchange', function () { render(); window.scrollTo(0, 0); });
 
   function head(title, isHome) {
-    return '<header class="top">' + (isHome ? '<a class="back" href="index.html" style="text-decoration:none;white-space:nowrap" aria-label="アプリ一覧にもどる">← 一覧</a>' : '<button class="back" data-a="back">← 戻る</button>') +
+    return '<header class="top">' + (isHome ? '<a class="back" href="gakushu.html" style="text-decoration:none;white-space:nowrap" aria-label="社内学習にもどる">← 一覧</a>' : '<button class="back" data-a="back">← 戻る</button>') +
       '<h1>' + esc(title) + '</h1><span id="save" class="save"></span></header><div id="err"></div>';
   }
   function fold(key, title, inner, defOpen, common) {
@@ -6506,7 +6507,12 @@ Object.assign(window.KUWASHII, {
     else if (a === 'fback') setFlag(id, '', '一覧に戻しました');
   });
 
+  if (FROM_YOMI) HEN_IDS.some(function (h) {
+    if (!HEN[h].yomi.some(function (y) { return y.id === FROM_YOMI; })) return false;
+    switchHen(h); S.open['yomi-' + FROM_YOMI] = true; return true;
+  });
   render();
+  if (FROM_YOMI) { var yd = app.querySelector('details[data-k="yomi-' + FROM_YOMI + '"]'); if (yd) yd.scrollIntoView(); }
   if (TOKEN && ME) { adoptAnon(); init(); }
   flagTimer = setTimeout(sendFlags, 1500);
 })();

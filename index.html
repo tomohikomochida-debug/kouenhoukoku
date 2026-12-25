@@ -169,7 +169,7 @@ const APPS = [
   { name:"段取り",   desc:"明日の段取りを話して共有・買い出し・積み込み", url:"dandori.html",    icon:"dandori" },
   { name:"道具管理", desc:"道具を探す・倉庫の場所・スマホで登録",        url:"dougu.html",      icon:"tools"   },
   { name:"用語集",   desc:"植木屋の言葉を調べる・社内の言い方を足す",    url:"yougo.html",      icon:"book"    },
-  { name:"持田園 知識クイズ", desc:"樹木編・造園編。1回5問・3分。ログインすると進み具合が親方に届きます", url:"jumoku_quiz.html", icon:"leaf" },
+  { name:"社内学習", desc:"知識クイズ・剪定練習・手入れの動画・用語集", url:"gakushu.html", icon:"cap" },
   { name:"取引先",   desc:"問屋・お店・処分場の連絡先と呼び方",          url:"torihiki.html",   icon:"store"   },
   { name:"車両",     desc:"会社の車・レンタル・車検と修理の記録",        url:"sharyo.html",     icon:"truck"   },
   { name:"現場ノート", desc:"現場の住所・連絡先と、地図・写真つきの注意点", url:"genba_note.html", icon:"pin"  },
@@ -203,6 +203,7 @@ const ICONS = {
   tools:   '<path d="M3.5 9h17v10a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path d="M9 9V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V9"/><path d="M3.5 13.5h17M12 12v3"/>',
   store:   '<path d="M4 9.5V20h16V9.5"/><path d="M3 9.5l1.5-5h15l1.5 5"/><path d="M3 9.5c0 1.4 1.1 2.5 2.5 2.5S8 10.9 8 9.5c0 1.4 1.1 2.5 2.5 2.5S13 10.9 13 9.5c0 1.4 1.1 2.5 2.5 2.5S18 10.9 18 9.5c0 1.4 1.1 2.5 2.5 2.5"/><path d="M10 20v-5h4v5"/>',
   truck:   '<path d="M2.5 6.5h11v10h-11z"/><path d="M13.5 9.5h4l3 3.5v3.5h-7"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
+  cap:     '<path d="M2.500 9.500 12 5l9.500 4.500L12 14z"/><path d="M6.500 11.600V16c1.500 1.300 3.400 2 5.500 2s4-.7 5.500-2v-4.400"/><path d="M21.500 9.500V15"/>',
   book:    '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 0 4 21.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 1 1.5 1.5z"/>',
   pin:     '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/>',
   clock:   '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -217,7 +218,8 @@ const svg = key => '<svg viewBox="0 0 24 24">' + (ICONS[key] || ICONS.leaf) + '<
 const mk = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
 
 const ORDER_KEY = 'home_order';
-const savedOrder = () => { try { return JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); } catch (e) { return []; } };
+const RENAMED = { 'jumoku_quiz.html': 'gakushu.html' };   // カードを置き換えたとき：前のカードの場所をそのまま引き継ぐ
+const savedOrder = () => { try { return JSON.parse(localStorage.getItem(ORDER_KEY) || '[]').map(u => RENAMED[u] || u); } catch (e) { return []; } };
 function orderedApps(){   // 覚えている並び → まだ並びにない（新しく増えた）アプリは後ろに
   const ord = savedOrder(), idx = u => { const i = ord.indexOf(u); return i < 0 ? 1e6 + APPS.findIndex(a => a.url === u) : i; };
   return APPS.slice().sort((a, b) => idx(a.url) - idx(b.url));

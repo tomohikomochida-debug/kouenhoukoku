@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>剪定練習｜庭乃持田園</title>
+<link rel="icon" href="../icon-192.png" type="image/png">
+<meta name="claude:search" content="ケヤキの立体の木を回して見ながら、枝にさわって切る剪定の練習アプリ（試作）。さわった枝が赤くなり、切る位置は枝分かれにも枝の途中にも動かせる。「切る」「元に戻す」、「1年進める」で切り方ごとの翌年の伸び方を、年ごとに色を変えて3年後まで見せる。切る前とのくらべ、葉のある姿と冬姿の切り替えができる。遠くでは太い枝だけ、近づくと細い枝まで見える。緑の見出しと、淡い冬空を背にした一本の木の画面。剪定シミュレーター。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;
+  --paper:light-dark(#F6F5F0,#1a1c18);--card:light-dark(#FFFFFF,#262a24);--leaf:#214A37;--leaf-soft:light-dark(#E5EDE7,#2f4137);
+  --ok:light-dark(#2E7D55,#7cc79d);--bark:light-dark(#5B5750,#b9b4a8);--ink:light-dark(#22231F,#efeee6);--line:light-dark(#DCD9D0,#3d4239);--danger:#B0533F}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--paper);color:var(--ink);font:16px/1.5 'Hiragino Kaku Gothic ProN','Noto Sans JP','Yu Gothic',Meiryo,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent;touch-action:manipulation;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{flex:none;display:flex;align-items:center;gap:12px;background:var(--leaf);color:#fff;padding:8px 8px 8px 16px}
+h1{font-size:19px;line-height:1.2;margin:0}
+header p{flex:1;margin:0;font-size:14px;color:#d5e4da}
+#home{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 -4px 0 -8px;border:1px solid #ffffff66;border-radius:10px;color:#fff;font-size:20px;text-decoration:none}
+#menuBtn{min-height:44px;padding:0 14px;border:1px solid #ffffff66;border-radius:10px;background:none;font-size:15px}
+</style>
+<header><a id="home" href="../gakushu.html" aria-label="社内学習にもどる">←</a><h1>剪定練習</h1><p id="tree">ケヤキ・樹高 約12m</p><button id="menuBtn" type="button">メニュー</button></header>
+
+<style>
+main{flex:1;position:relative;overflow:hidden;background:linear-gradient(#c3d6df,#e3e9e4 52%,#f3efe2 74%)}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#load{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;color:#22231F;text-align:center;padding:24px}
+#load b{font-size:20px}
+#load div{width:min(260px,70vw);height:8px;border-radius:4px;background:#ffffffb0;overflow:hidden}
+#load i{display:block;height:100%;width:0;background:#214A37}
+#toast{position:absolute;left:50%;bottom:12px;translate:-50%;display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 24px);background:#22231F;color:#fff;border-radius:10px;padding:4px 6px 4px 16px;font-size:15px}
+#toast span{padding:8px 10px 8px 0}
+#toast button{flex:none;min-height:44px;padding:0 12px;border:0;border-radius:8px;background:#ffffff26;font-weight:700}
+#slide{position:absolute;left:12px;right:12px;bottom:12px;max-width:656px;margin-inline:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 14px 0}
+#slide p{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:0;font-size:14px;color:var(--bark)}
+#where{font-size:16px;color:var(--ink)}
+#rail{position:relative;height:46px;margin:0 14px;touch-action:none;cursor:pointer}
+#rail::before{content:"";position:absolute;inset:21px -10px auto;height:4px;border-radius:2px;background:var(--line)}
+#rail:focus-visible{outline:3px solid var(--ok);border-radius:8px}
+#ticks i{position:absolute;top:18px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--bark)}
+#knob{position:absolute;top:8px;width:30px;height:30px;margin-left:-15px;border-radius:50%;background:var(--danger);border:3px solid #fff;box-shadow:0 1px 4px #0006}
+#d-note{position:absolute;left:12px;right:12px;bottom:12px;max-width:656px;max-height:78%;overflow-y:auto;overscroll-behavior:contain;margin:0 auto}
+#d-note:not([hidden])~#toast{bottom:78px}
+#noteList{padding-left:1.1em;font-size:15px}
+#err{position:absolute;inset:12px 12px auto;background:var(--danger);color:#fff;border-radius:10px;padding:12px 16px;font-size:15px}
+</style>
+<main id="stage">
+  <canvas id="view" aria-label="立体のケヤキ。指1本で回し、2本で大きくできます"></canvas>
+  <div id="load"><b id="loadText">ケヤキを用意しています</b><div><i id="loadBar"></i></div></div>
+  <details id="d-note" hidden><summary><span id="noteTitle"></span></summary><ul id="noteList"></ul></details>
+  <div id="toast" role="status" hidden><span id="toastText"></span><button id="toastBtn" type="button"></button></div>
+  <div id="slide" hidden>
+    <p><span>付け根</span><b id="where"></b><span>枝先</span></p>
+    <div id="rail" role="slider" tabindex="0" aria-label="切る位置" aria-valuemin="0" aria-valuemax="100"><div id="ticks"></div><div id="knob"></div></div>
+  </div>
+  <div id="err" role="alert" hidden></div>
+</main>
+
+<style>
+#bar{flex:none;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+#bar>*{max-width:656px;margin-inline:auto}
+#top{display:flex;align-items:center;gap:12px;height:48px;margin-bottom:8px}
+#say{flex:1;line-height:1.35}#say b{display:block;font-size:17px}#say span{font-size:14px;color:var(--bark)}
+.year{margin-right:10px;white-space:nowrap}.year i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+#grow{flex:none;height:48px;padding:0 20px;border:0;border-radius:10px;background:var(--ok);color:light-dark(#fff,#10231a);font-size:17px;font-weight:700}
+#grow:disabled{opacity:.4}
+.row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.row button{min-height:52px;padding:0 2px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-size:15px;font-weight:600;white-space:nowrap}
+.row button:disabled{opacity:.4;cursor:default}
+.row button[aria-pressed=true]{background:var(--leaf-soft);border-color:var(--ok)}
+#onPick{grid-template-columns:1fr 1fr 1fr 1.5fr}
+.row #cut{background:var(--danger);border-color:var(--danger);color:#fff;font-size:19px}
+@media(max-width:380px){.row{gap:6px}.row button{font-size:14px;letter-spacing:-.02em}}
+</style>
+<section id="bar" aria-label="操作">
+  <div id="top"><div id="say" aria-live="polite"><b id="sayMain">少しお待ちください</b><span id="saySub"></span></div><button id="grow" type="button" disabled>1年進める</button></div>
+  <div class="row" id="onIdle">
+    <button id="undo" type="button" disabled>元に戻す</button>
+    <button id="compare" type="button" aria-pressed="false" disabled>くらべる</button>
+    <button id="leafBtn" type="button" disabled>葉を付ける</button>
+    <button id="whole" type="button" disabled>全体を見る</button>
+  </div>
+  <div class="row" id="onPick" hidden>
+    <button id="back1" type="button">手前へ</button>
+    <button id="fwd1" type="button">先へ</button>
+    <button id="cancel" type="button">やめる</button>
+    <button id="cut" type="button">切る</button>
+  </div>
+</section>
+
+<style>
+#menu{position:fixed;inset:0;z-index:5;background:#0008;display:flex;align-items:flex-end;justify-content:center}
+#sheet{width:100%;max-width:680px;max-height:86%;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);border-radius:16px 16px 0 0;padding:8px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+#sheet>div{position:sticky;top:-8px;display:flex;align-items:center;justify-content:space-between;background:var(--paper);padding:8px 0;margin-bottom:4px;z-index:1}
+h2{font-size:19px;margin:0}
+#sheet .b{min-height:48px;padding:0 18px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600}
+#reset{width:100%;margin-bottom:12px}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;padding:0 14px}
+summary{min-height:52px;display:flex;align-items:center;justify-content:space-between;font-weight:700;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"ひらく";font-size:14px;font-weight:400;color:var(--bark)}details[open]>summary::after{content:"とじる"}
+details ul{margin:0 0 14px;padding-left:1.3em}details li{margin-bottom:6px}
+details p{margin:0 0 14px}
+#speed{font-size:17px;font-weight:700}
+.fine{font-size:14px;color:var(--bark);overflow-wrap:anywhere}
+</style>
+<div id="menu" hidden>
+  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+    <div><h2 id="menuTitle">メニュー</h2><button class="b" id="menuClose" type="button">とじる</button></div>
+    <button class="b" id="reset" type="button">最初の木に戻す</button>
+    <details id="d-how" open><summary>使い方</summary><ul>
+      <li>指1本で回す。2本で広げると大きく、2本でずらすと場所が動く。</li>
+      <li>遠くでは太い枝だけが見える。近づくほど細い枝が出てきて、さわれるようになる。</li>
+      <li>枝にさわると、切れて落ちる部分が赤くなる。</li>
+      <li>選んでいる間は、選んだ枝のまわりと、幹までの道すじがはっきり見える。手前の枝は消え、離れた枝は薄くなる。「やめる」か何もない所にさわると、木全体に戻る。</li>
+      <li>切る位置は、まずさわった所のすぐ手前の枝分かれにそろう。付け根の近くにさわると、枝ごと赤くなる。</li>
+      <li>枝の途中で止めたいときは、下の横棒の赤い丸を指で動かす。横棒の小さい丸は枝分かれの場所。</li>
+      <li>「手前へ」「先へ」で、枝分かれ1つずつ動かせる。</li>
+      <li>切り終わったら「1年進める」で、翌年の伸び方が見られる（3年後まで）。伸びた枝は年ごとに色が違い、1年目は緑、2年目は青、3年目は紫。伸びた枝も切れる。</li>
+      <li>1年進めると下に出る「なぜこう伸びた？」で、切り方ごとの理由が読める。</li>
+      <li>切ったあとは「元に戻す」で1つずつ戻せる。1年進めたのも戻せる。</li>
+      <li>切った木はこの端末に自動で残る。</li></ul></details>
+    <details id="d-speed"><summary>動きの軽さを測る</summary>
+      <p>木を3秒ほど自動で回して、この端末でなめらかに動くかを調べます。</p>
+      <p><button class="b" id="measure" type="button">測る</button></p><p id="speed" hidden></p><p class="fine" id="made"></p></details>
+    <details id="d-about"><summary>この試作について</summary>
+      <p>伸びる本数や長さは、剪定の一般的な考え方をもとにした目安です。切っていない枝の、ふだんの伸びは省いています。太さや長さも、この木の中での目安です。</p>
+      <p class="fine">木を描く部品：TreeGen 2.25.0（github.com/SamG-Coder/ProcThreeTree）、three.js 0.187.0。どちらもMITライセンス。全文は treegen.js の先頭にあります。</p></details>
+  </div>
+</div>
+
+<script src="keyaki.js"></script>
+<script src="nobi.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
