@@ -85,6 +85,12 @@
   .person details{margin:8px 0 0}
   .mov{margin:4px 0 6px;min-height:120px}
   .mov video{display:block;margin:0 auto;height:min(66vh,680px);max-width:100%;aspect-ratio:9/16;background:#1f2a1c;border-radius:12px}
+  .mvw{position:relative;width:fit-content;max-width:100%;margin:0 auto}
+  .mvz{position:absolute;top:12%;bottom:24%;width:34%;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  .mvz.l{left:0}.mvz.r{right:0}
+  .mvb{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;background:rgba(20,28,20,.72);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:17px;font-weight:700;line-height:1.1;opacity:0;transition:opacity .25s;pointer-events:none}
+  .mvb.on{opacity:1;transition:none}
+  .mvb svg{width:30px;height:18px;fill:currentColor}
   .mov .ng{color:var(--ng);font-weight:700;margin:8px 0 0}
   ul.yoten{margin:8px 0 0;padding-left:1.2em} ul.yoten li{margin:6px 0}
   rt{font-size:.5em;font-weight:400;letter-spacing:0;color:var(--sub)}
@@ -6413,7 +6419,7 @@ Object.assign(window.KUWASHII, {
   var MOV = {};
   function movHtml(y) {
     if (!y.movie) return '';
-    var h = '<div class="mov" data-mov="' + y.id + '"></div><div class="muted">' + esc(y.movie.note) + '</div><div class="chips"><span class="muted">場面</span>' +
+    var h = '<div class="mov" data-mov="' + y.id + '"></div><div class="muted">' + esc(y.movie.note) + '</div><div class="muted">動画の右側を2回続けて押すと10秒進み、左側なら10秒戻ります。</div><div class="chips"><span class="muted">場面</span>' +
       y.movie.chaps.map(function (c) { return '<button class="chip" data-a="mov" data-id="' + y.id + '" data-t="' + c[0] + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>';
     h += '<div style="font-weight:700;margin:14px 0 2px">文章で読む</div>';
     (y.secs || []).forEach(function (s, i) {
@@ -6426,12 +6432,41 @@ Object.assign(window.KUWASHII, {
     v.controls = true; v.preload = 'none'; v.setAttribute('playsinline', ''); v.setAttribute('aria-label', y.title); v.poster = y.movie.poster; v.src = y.movie.src;
     v.addEventListener('loadedmetadata', function () { if (v._want != null) { v.currentTime = v._want; v._want = null; } });
     v.addEventListener('timeupdate', function () { markChap(y, v); });
-    v.addEventListener('playing', function () { var n = v.parentNode && v.parentNode.querySelector('.ng'); if (n) n.remove(); });
+    v.addEventListener('playing', function () { var x = v._w.parentNode, n = x && x.querySelector('.ng'); if (n) n.remove(); });
     v.addEventListener('error', function () {
-      if (!v.parentNode || v.parentNode.querySelector('.ng')) return;
-      var n = document.createElement('div'); n.className = 'ng'; n.textContent = '動画を読み込めませんでした。電波を確かめて、場面の名前を押し直してください。'; v.parentNode.appendChild(n);
+      var x = v._w.parentNode; if (!x || x.querySelector('.ng')) return;
+      var n = document.createElement('div'); n.className = 'ng'; n.textContent = '動画を読み込めませんでした。電波を確かめて、場面の名前を押し直してください。'; x.appendChild(n);
     });
+    addSkip(v);
     return v;
+  }
+  // 動画の左右を2回続けて押すと10秒戻る・進む（続けて押すと20秒、30秒）。1回だけなら再生・一時停止。
+  // 下の操作の帯と真ん中には掛けず、もとの操作をそのまま使えるようにする
+  function addSkip(v) {
+    var w = v._w = document.createElement('div'), st = { side: 0, last: 0, n: 0, tm: 0 };
+    w.className = 'mvw'; w.appendChild(v);
+    [-1, 1].forEach(function (d) {
+      var z = document.createElement('div'), off = 0;
+      z.className = 'mvz ' + (d < 0 ? 'l' : 'r'); z.setAttribute('aria-hidden', 'true');
+      z.innerHTML = '<div class="mvb"><svg viewBox="0 0 30 18"' + (d < 0 ? ' style="transform:scaleX(-1)"' : '') + '><path d="M1 1l13 8-13 8zM15 1l13 8-13 8z"/></svg><span></span></div>';
+      var b = z.firstChild;
+      z.addEventListener('click', function (e) {
+        var now = Date.now(), gap = now - st.last, again = st.side === d && gap < (st.n ? 800 : 350);
+        clearTimeout(st.tm); st.side = d; st.last = now;
+        if (!again) {
+          st.n = 0;
+          if (!v.played.length && !v.currentTime) v.play().catch(function () {});
+          else st.tm = setTimeout(function () { if (v.paused) v.play().catch(function () {}); else v.pause(); }, 350);
+          return;
+        }
+        if (v.readyState < 1) return;
+        st.n++;
+        v.currentTime = Math.max(0, Math.min((v.duration || 1e9) - 0.2, v.currentTime + d * 10));
+        b.lastChild.textContent = st.n * 10 + '秒'; b.classList.add('on');
+        clearTimeout(off); off = setTimeout(function () { b.classList.remove('on'); }, 650);
+      });
+      w.appendChild(z);
+    });
   }
   function markChap(y, v) {
     var k = -1; if (v.currentTime > 0 || !v.paused) y.movie.chaps.forEach(function (c, i) { if (v.currentTime >= c[0] - 0.15) k = i; });
@@ -6441,7 +6476,7 @@ Object.assign(window.KUWASHII, {
   function placeMov() {
     app.querySelectorAll('[data-mov]').forEach(function (box) {
       var id = box.dataset.mov, y = H.yomi.filter(function (x) { return x.id === id; })[0], v = MOV[id] || (MOV[id] = makeMov(y));
-      box.appendChild(v); markChap(y, v);
+      box.appendChild(v._w); markChap(y, v);
       if (v._on && v.paused) v.play().catch(function () {});
     });
     Object.keys(MOV).forEach(function (id) { if (!document.contains(MOV[id])) MOV[id].pause(); });
