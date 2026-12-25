@@ -23,8 +23,8 @@ $('loadText').textContent = TREE.name + 'を用意しています'
 // 切った所は { 枝の番号: 切る位置 }。伸びた枝は shoots に足していき、n 本目までが今の木にある枝。
 // y は何年後か、p は1年進めたときに切ってあった所、w はその年の伸び方の説明に使う数、dead は枯れた枝 { 枝の番号: ここから先 }。
 // 取り消しは、cuts・n・y・p・w・dead の控えを積んでおく。木ごとに別々に残す。
-const keyOf = (id) => 'sentei_' + id + '_3'
-const KEY = keyOf(TREE.id)
+const keyOf = (t) => 'sentei_' + t.id + '_' + t.form
+const KEY = keyOf(TREE)
 const FIRST = { cuts: {}, n: 0, y: 0, p: {}, w: null, dead: {} }
 let state = { ...FIRST, shoots: [], undo: [], redo: [], leaf: !!TREE.leaf }
 let saved = true
@@ -63,7 +63,7 @@ function listTrees() {
     if (t === TREE) b.setAttribute('aria-current', 'true')
     name.textContent = t.name; note.textContent = t.note
     let s = t === TREE ? state : null
-    if (!s) try { s = JSON.parse(localStorage.getItem(keyOf(t.id))) } catch {}
+    if (!s) try { s = JSON.parse(localStorage.getItem(keyOf(t))) } catch {}
     const n = Object.keys(s?.cuts || {}).length
     now.textContent = (t === TREE ? '練習中' : '') + (n || s?.y ? (t === TREE ? '・' : '') + '切った所 ' + n + 'か所' + (s.y ? '・' + s.y + '年後' : '') : '')
     b.append(name, note, now)
