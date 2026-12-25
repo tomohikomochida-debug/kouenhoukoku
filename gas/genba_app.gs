@@ -72,8 +72,8 @@ var SHEETS = {
   shashinPhotos: { name: '工事写真',     head: ['photoId', 'siteId', 'site', 'contract', 'itemId', 'stage', 'koshu', 'sokuten', 'jushu', 'kikaku', 'biko', 'takenAt', 'by', 'lat', 'lng', 'acc', 'heading', 'fileName', 'fileId', 'url', 'at', 'excluded', 'state', 'replaces', 'rawFileId', 'kanshu', 'msId', 'msRawId', 'msGone', 'kai'] },   // 写真1枚1行。写真は「社内アプリ ＞ 工事写真 ＞ 委託名 ＞ 現場名」
   quizProg:  { name: '知識クイズの進み具合', head: ['key', 'staffId', 'name', 'hen', 'lv', 'summary', 'state', 'updatedAt'] },   // 1人×1編で1行。summary＝親方が見る集計、state＝本人の記録（別の端末で続きをするため）
   ninkuKinds: { name: '人工の分け方', head: ['rid', 'kind', 'job', 'by', 'at'] },   // 日報の集計で、定期・単発を手で直した分だけ（日報1件＝1行。ほかは作業の言葉から自動）
-  ninkuJobs: { name: '原価の案件', head: ['id', 'src', 'name', 'cust', 'short', 'branch', 'kind', 'amount', 'dateFrom', 'dateTo', 'dueDate', 'status', 'g', 'site', 'other', 'hide', 'by', 'at', 'updatedBy', 'updatedAt'] },   // BOARDの案件と、手で入れた契約。g＝結びつけた現場（空なら名前から自動）、other＝材料・外注など。金額が入っているので、読めるのは親方・事務担当だけ
-  ninkuSet:  { name: '原価の設定', head: ['key', 'value', 'by', 'at'] },   // unit＝1人工の原価。金額なので、このプログラム（公開される）には書かず、ここにだけ置く
+  ninkuJobs: { name: '原価の案件', secret: true, head: ['id', 'src', 'name', 'cust', 'short', 'branch', 'kind', 'amount', 'dateFrom', 'dateTo', 'dueDate', 'status', 'g', 'site', 'other', 'hide', 'by', 'at', 'updatedBy', 'updatedAt'] },   // BOARDの案件と、手で入れた契約。g＝結びつけた現場（空なら名前から自動）、other＝材料・外注など。金額が入っているので、読めるのは親方・事務担当だけ
+  ninkuSet:  { name: '原価の設定', secret: true, head: ['key', 'value', 'by', 'at'] },   // unit＝1人工の原価。金額なので、このプログラム（公開される）にも、スタッフと共有しているスプレッドシートにも書かない
   quizFlags: { name: '知識クイズの指摘', head: ['id', 'hen', 'pid', 'qi', 'point', 'question', 'memo', 'staffId', 'name', 'state', 'at', 'doneBy', 'doneAt'] }   // 「この問題おかしい」
 };
 var JSON_COLS = ['stops', 'items', 'steps', 'notes'];
@@ -129,10 +129,23 @@ function ss_() {
   return (SS_CACHE_ = ss);
 }
 function sh_(key) {
-  var ss = ss_(), def = SHEETS[key], s = ss.getSheetByName(def.name);
+  var def = SHEETS[key], ss = def.secret ? secretSs_() : ss_(), s = ss.getSheetByName(def.name);   // secret＝金額の表。スタッフと共有していない別のファイルに置く
   if (!s) { s = ss.insertSheet(def.name); s.appendRow(def.head); s.setFrozenRows(1); }
   else if (s.getLastColumn() < def.head.length) s.getRange(1, 1, 1, def.head.length).setValues([def.head]);   // 列が増えたとき見出しを足す
   return s;
+}
+/* 原価（金額）のファイル。「社内アプリ」フォルダはスタッフと共有しているので、そこには入れず、持ち主のマイドライブの直下に置く。
+   名前で探すときは、持ち主が自分で、ほかの人に共有していないものだけを使う */
+var SECRET_BOOK_NAME = '原価データ（社外秘）', SECRET_SS_ = null;
+function secretOk_(f) { try { return !f.isTrashed() && f.getOwner() && f.getOwner().getEmail() === DriveApp.getFileById(ss_().getId()).getOwner().getEmail() && String(f.getSharingAccess()) === 'PRIVATE' && !f.getEditors().length && !f.getViewers().length; } catch (e) { return false; } }
+function secretSs_() {
+  if (SECRET_SS_) return SECRET_SS_;
+  var props = PropertiesService.getScriptProperties(), id = prop_('SECRET_SHEET_ID', ''), f = null;
+  if (id) { try { f = DriveApp.getFileById(id); } catch (e) { f = null; } if (f && !f.isTrashed() && !secretOk_(f)) throw new Error('「' + SECRET_BOOK_NAME + '」がほかの人に共有されています。金額が見えてしまうので、共有を外してください'); if (f && f.isTrashed()) f = null; }
+  if (!f) { var it = DriveApp.getFilesByName(SECRET_BOOK_NAME); while (it.hasNext()) { var x = it.next(); if (secretOk_(x)) { f = x; break; } } }
+  if (!f) { var ns = SpreadsheetApp.create(SECRET_BOOK_NAME); ns.setSpreadsheetTimeZone(TZ); f = DriveApp.getFileById(ns.getId()); }
+  if (f.getId() !== id) props.setProperty('SECRET_SHEET_ID', f.getId());
+  return (SECRET_SS_ = SpreadsheetApp.openById(f.getId()));
 }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function now_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'); }
