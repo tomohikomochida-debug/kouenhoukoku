@@ -595,14 +595,16 @@ document.getElementById('confirmSave').onclick=async()=>{
     const item={ id:(state.submitId=state.submitId||newSubmitId()), row, at:Date.now(), tries:0, err:'', ng:false };
     const stored=obxSet(obxAll().filter(x=>x.id!==item.id).concat(item));
     const done=()=>{ state.submitId=null; clearDraft(); resetForm(); document.getElementById('modal').classList.remove('show'); };
-    // 2) 送る。長引くときは5秒で画面を返し、送信は裏で続ける
+    // 2) 送る。長引くときは5秒で画面を返し、送信は裏で続ける（会社側の処理で遅いことが多いので、電波のせいとは言わない）
     const sending=obxSend(item);
     const st=stored?await Promise.race([sending, new Promise(r=>setTimeout(()=>r('slow'),5000))]):await sending;
     if(st==='ok'){ done(); alert('記録しました。'); }
     else if(st==='ng'){ const why=item.err; obxSet(obxAll().filter(x=>x.id!==item.id)); state.submitId=null;
       alert('記録できませんでした：'+why+'\n（入力した内容は残っています）'); }
+    else if(stored&&st==='slow'){ done(); toast('✓ 記録しました。会社へ送っています…',0);
+      sending.then(x=>{ if(x==='ok') toast('✓ 会社に届きました'); else toast(x==='ng'?'会社で受け付けられませんでした。上の一覧を見てください':'会社まで届きませんでした。電波が戻ったら自動で送ります',10000); }); }
     else if(stored){ done();
-      alert('電波が弱いため、この記録はこの端末に「送信待ち」で残しました。\n電波が戻ったら自動で送ります（書いた日時のまま記録されます）。\n上に出る「送信待ち」が消えたら、会社に届いています。');
+      alert('会社まで届かなかったため、この記録はこの端末に「送信待ち」で残しました。\n電波が戻ったら自動で送ります（書いた日時のまま記録されます）。\n上に出る「送信待ち」が消えたら、会社に届いています。');
       sending.then(x=>{ if(x==='ok') toast('送信待ちの記録が会社に届きました'); }); }
     else alert('通信エラーで記録できませんでした。電波を確認して、もう一度お試しください。\n（書きかけは残っています）');
   }finally{ btn.disabled=back.disabled=false; btn.textContent='記録する'; saving=false; obxDraw(); }
@@ -617,7 +619,7 @@ async function obxSend(item){
   if(obxNow.has(item.id)) return 'net';
   obxNow.add(item.id); const ac=new AbortController(), tm=setTimeout(()=>ac.abort(),45000); let j=null;
   try{
-    const res=await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+    const res=await fetch(GAS_URL,{method:'POST',keepalive:true,headers:{'Content-Type':'text/plain;charset=utf-8'},
       body:JSON.stringify({app:'alcohol',row:item.row,submitId:item.id}),signal:ac.signal});
     j=await res.json();
   }catch(e){ j=null; }
@@ -640,7 +642,7 @@ function obxDraw(){
   document.getElementById('obxGo').onclick=async function(){ this.disabled=true; this.textContent='送っています…'; await obxFlush(true); obxDraw(); };
   box.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ if(confirm('この記録を送らずに消します。よろしいですか？\n（消すと元に戻せません）')){ obxSet(obxAll().filter(x=>x.id!==b.dataset.del)); obxDraw(); } });
 }
-function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast.tm); toast.tm=setTimeout(()=>t.classList.remove('show'),4000); }
+function toast(m,ms){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast.tm); if(ms!==0) toast.tm=setTimeout(()=>t.classList.remove('show'),ms||4000); }
 window.addEventListener('online',()=>obxFlush());
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') obxFlush(); });
 setInterval(()=>{ if(obxAll().length) obxFlush(); },60000);
