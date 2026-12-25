@@ -1109,7 +1109,7 @@ document.getElementById('date').addEventListener('change',()=>ddCheck());
 /* ===== 日報を直す（編集）===== */
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function isOwnerName(n){ return n==='親方' || n==='持田智彦'; }
-let edRecRid=null, edRecDate='';   // edRecDate＝開いたときの日付（日付を直したら、前の日のカレンダーも計算し直す）
+let edRecRid=null, edRecDate='', edRecSite='';   // edRecDate＝開いたときの日付（日付を直したら、前の日のカレンダーも計算し直す）
 function edTimeToNinku(s,e){ const h=workHours(s,e); return Math.min(1, round025(h/NINKU_BASE_HOURS)); }
 
 document.getElementById('editEntry').onclick=()=>{ if(!author){document.getElementById('overlay').style.display='flex';return;} openEditList(); };
@@ -1191,7 +1191,7 @@ function fillEditForm(r){
   edFillContracts(r.category, r.contract);
   edFillSites(r.category, r.contract, r.site);
   const set=(id,v)=>document.getElementById(id).value=(v==null?'':v);
-  edRecDate=String(r.date||''); set('ed_date',r.date); set('ed_start',r.start); set('ed_end',r.end); set('ed_ninku',r.ninku);
+  edRecSite=String(r.site||''); edRecDate=String(r.date||''); set('ed_date',r.date); set('ed_start',r.start); set('ed_end',r.end); set('ed_ninku',r.ninku);
   set('ed_work',r.work); set('ed_members',r.members); set('ed_joiners',r.joiners); set('ed_helpers',r.helpers);
   set('ed_vehicles',r.vehicles); set('ed_machines',r.machines); set('ed_claim',r.claim);
   set('ed_weather',r.weather); set('ed_done',r.done); set('ed_learn',r.learn);
@@ -1219,9 +1219,9 @@ document.getElementById('ed_submit').onclick=async function(){
   if(!row.site){ alert('現場名を選んでください'); return; }
   const btn=this; btn.disabled=true; btn.textContent='更新中…';
   try{
-    const res=await fetchT(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({mode:'update',rid:edRecRid,editor:author,row})}, 45000);
+    const res=await fetchT(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({mode:'update',calLater:true,rid:edRecRid,editor:author,row})}, 45000);
     const r=await res.json();
-    if(r.ok){ calFix([edRecDate,row.date]); alert('更新しました。'); document.getElementById('edForm').style.display='none'; openEditList(); }
+    if(r.ok){ calFix([edRecDate,row.date], {date:edRecDate,site:edRecSite}); alert('更新しました。'); document.getElementById('edForm').style.display='none'; openEditList(); }
     else { alert('更新できませんでした：'+(r.error||'不明なエラー')); }
   }catch(e){ alert('通信エラーで更新できませんでした。電波を確認してください。'); }
   finally{ btn.disabled=false; btn.textContent='更新する'; }
@@ -1240,11 +1240,11 @@ document.getElementById('delConfirm').onclick=async function(){
   btn.disabled=true; btn.textContent='削除中…';
   try{
     const res=await fetchT(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body:JSON.stringify({mode:'delete',rid:edRecRid,editor:author})}, 30000);
+      body:JSON.stringify({mode:'delete',calLater:true,rid:edRecRid,editor:author})}, 30000);
     const r=await res.json();
     document.getElementById('delModal').classList.remove('show');
     if(r.ok){
-      calFix([edRecDate]);
+      calFix([edRecDate], {date:edRecDate,site:edRecSite});
       forgetSent(edRecAuthor, document.getElementById('ed_date').value, document.getElementById('ed_site').value);
       alert('削除しました。');
       document.getElementById('edForm').style.display='none'; openEditList();
@@ -1305,7 +1305,7 @@ async function sendItem(item, noStore){
   if(inflight.has(item.id)) return {status:'offline'};
   inflight.add(item.id);
   try{
-    const body=JSON.stringify({rows:item.rows, submitId:item.id});
+    const body=JSON.stringify({rows:item.rows, submitId:item.id, calLater:true});   // calLater＝カレンダーは下の calFix があとで書くので、待たずに返事をもらう
     // 写真のない日報は、送っている途中で画面を閉じても最後まで送る（keepalive は大きいと使えない）
     const res=await fetchT(GAS_URL,{method:'POST',keepalive:body.length<9000,headers:{'Content-Type':'text/plain;charset=utf-8'},body}, 90000);
     const r=await res.json();
@@ -1325,22 +1325,28 @@ async function sendItem(item, noStore){
   }finally{ inflight.delete(item.id); }
 }
 
-/* 日報を送ったあと、「日報実績」カレンダーの人工を、名前がある人の数に合わせてもらう（計算と書き直しは現場アプリの共有側）
-   - 裏で送るので待たせない。送れなかった日付は覚えておき、次に開いたとき・次に送ったときに一緒に送る */
-const CALFIX_LS='nippou_calfix';
+/* 日報を送った・直した・消したあと、「日報実績」カレンダーをその日の日報に合わせてもらう（予定づくりと計算は現場アプリの共有側）
+   - 裏で送るので待たせない。送れなかった日付は覚えておき、次に開いたとき・次に送ったときに一緒に送る
+   - gone＝直した・消した日報の、前の日付と現場。その現場の日報がもうなければ、予定も消してもらう */
+const CALFIX_LS='nippou_calfix', CALGONE_LS='nippou_calgone';
 const calFixGet=()=>{ try{ return JSON.parse(localStorage.getItem(CALFIX_LS)||'{}')||{}; }catch(e){ return {}; } };   // { 日付: 送った時刻 }
 const calFixSet=o=>{ try{ const k=Object.keys(o).sort().slice(-60); if(k.length) localStorage.setItem(CALFIX_LS,JSON.stringify(Object.fromEntries(k.map(d=>[d,o[d]])))); else localStorage.removeItem(CALFIX_LS); }catch(e){} };
+const calGoneGet=()=>{ try{ const a=JSON.parse(localStorage.getItem(CALGONE_LS)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } };
+const calGoneSet=a=>{ try{ if(a.length) localStorage.setItem(CALGONE_LS,JSON.stringify(a.slice(-30))); else localStorage.removeItem(CALGONE_LS); }catch(e){} };
 let calFixBusy=false, calFixSeq=0;
-async function calFix(dates){
-  const o=calFixGet(); (dates||[]).map(d=>String(d||'').replace(/\//g,'-').slice(0,10)).filter(d=>/^\d{4}-\d\d-\d\d$/.test(d)).forEach(d=>{ o[d]=Date.now()+'-'+(++calFixSeq); }); calFixSet(o);
+async function calFix(dates, gone){
+  const ymd=d=>String(d||'').replace(/\//g,'-').slice(0,10), ok=d=>/^\d{4}-\d\d-\d\d$/.test(d);
+  const o=calFixGet(); (dates||[]).map(ymd).filter(ok).forEach(d=>{ o[d]=Date.now()+'-'+(++calFixSeq); }); calFixSet(o);
+  if(gone && gone.site && ok(ymd(gone.date))) calGoneSet(calGoneGet().concat({date:ymd(gone.date), site:gone.site, k:Date.now()+'-'+(++calFixSeq)}));
   if(calFixBusy) return;
   calFixBusy=true;
   try{
     for(let i=0;i<5;i++){
-      const w=calFixGet(), list=Object.keys(w); if(!list.length) break;
-      const r=await (await fetchT(GENBA_URL,{method:'POST',keepalive:true,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({app:'ninku',mode:'calSync',dates:list})},60000)).json();
+      const w=calFixGet(), list=Object.keys(w), g=calGoneGet(); if(!list.length) break;
+      const r=await (await fetchT(GENBA_URL,{method:'POST',keepalive:true,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({app:'ninku',mode:'calSync',dates:list,gone:g.map(x=>({date:x.date,site:x.site}))})},60000)).json();
       if(!r.ok) break;
       const n=calFixGet(); list.forEach(d=>{ if(n[d]===w[d]) delete n[d]; }); calFixSet(n);   // 計算してもらっている間に同じ日の日報をまた送っていたら、もう一度
+      calGoneSet(calGoneGet().filter(x=>!g.some(y=>y.k===x.k)));
     }
   }catch(e){}finally{ calFixBusy=false; }
 }

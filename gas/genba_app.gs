@@ -566,7 +566,7 @@ function doGet(e) {
     if (app === 'yudo') return out_(yudoGet_(a, p));
     if (app === 'shiji') return out_(shijiGet_(a, p));   // 案件（指示書）
     if (app === 'zaizai' && a === 'orders') return out_({ ok: true, orders: rows_('zaizaiOrders') });
-    if (app === 'ninku' && a === 'calSync') return out_(jissekiSync_(jissekiDays_(p.from, p.to), p.dry !== '0'));   // 期間でまとめて確かめる・直す。&dry=0 を付けたときだけ書きかえる
+    if (app === 'ninku' && a === 'calSync') return out_(jissekiSync_(jissekiDays_(p.from, p.to), p.dry !== '0', { full: p.full === '1' }));   // 期間でまとめて確かめる・直す。&dry=0 を付けたときだけ書きかえる。&full=1 で足りない予定も作る
     if (app === 'ai') return aiPage_(a);   // AI窓口の状態（?app=ai&action=status）・つながるかの確認（action=test）
     if (a === 'ping') return out_({ ok: true, model: prop_('GEMINI_MODEL', GEMINI_MODEL), claude: !!prop_('ANTHROPIC_API_KEY', '') });
     if (app === 'yougo' && a === 'data') return out_({ ok: true, terms: rows_('terms'), aliases: rows_('aliases') });
@@ -5332,7 +5332,7 @@ function ninkuPost_(b) {
   try {
     var m = String(b.mode || '');
     if (m === 'kinds') return { ok: true, kinds: ninkuKinds_(), aliases: ninkuAliases_() };
-    if (m === 'calSync') return jissekiSync_(b.dates, !!b.dry);   // 日報を送ったすぐあとに、日報アプリが呼ぶ（金額は関係ないのでログインなし）
+    if (m === 'calSync') return jissekiSync_(b.dates, !!b.dry, { full: true, sweep: !b.dry, gone: b.gone });   // 日報を送った・直した・消したすぐあとに、日報アプリが呼ぶ（金額は関係ないのでログインなし）
     var me = jkMe_(b.token);
     if (me.role !== 'boss' && me.role !== 'office') return { ok: false, error: '親方と事務担当だけが使えます', code: 'role' };
     switch (m) {
@@ -5418,11 +5418,13 @@ function ninkuBoard_(rows, by) {
 }
 
 /* ================================================================
- *  「日報実績」カレンダーの人工を、日報に名前がある人の数に合わせる
- *  ・予定（「現場名 人工3.8」）を作るのは日報のGAS。そちらは日報を書いた人の分だけを足しているので、
- *    名前があるのに本人の日報がない人の分を足して、数字だけを書き直す（予定を作る・消すことはしない）
- *  ・足し方は日報の集計（lib/ninku_core.js の addMissing）と同じ。直すときは両方直す
+ *  「日報実績」カレンダーの予定（「現場名 人工3.8」）を、日報に合わせる
+ *  ・日報アプリが、日報を送る・直す・消すたびに裏で呼ぶ（人を待たせないため、日報のGASではカレンダーに書かない）
+ *  ・人工は、名前があるのに本人の日報がない人の分も足す。足し方は日報の集計（lib/ninku_core.js の addMissing）と同じ。直すときは両方直す
  *  ・何度やっても同じ結果になる。あとから本人が日報を出したら、本人の人工に置きかわる
+ *  ・予定がなければ作る。消すのは、直した・消した日報の分（gone）で、その日その現場の日報がもう1つもないときだけ
+ *  ・呼ばれるたびに直近7日分も見直すので、だれかの分が抜けても次の人が送ったときに直る。
+ *    見直しだけの日は、手で数字を直した予定（題名と「総人工」が違うもの）にさわらない
  * ================================================================ */
 function jissekiDays_(from, to) {
   var ok = /^\d{4}-\d\d-\d\d$/, out = []; if (!ok.test(from || '')) return out; if (!ok.test(to || '')) to = from;
@@ -5447,41 +5449,91 @@ function jissekiMissing_(recs) {
   return out;
 }
 function jissekiRows_(want) {
-  var ss = SpreadsheetApp.openById(prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID)), v = ss.getSheetByName('日報データ').getDataRange().getValues(), h = v[0].map(String), c = {}, out = [];
-  ['日付', '作成者', '委託', '現場名', '人工', '作業人員', '途中合流', '応援'].forEach(function (k) { c[k] = h.indexOf(k); if (c[k] < 0) throw new Error('日報データに「' + k + '」の列がありません'); });
-  for (var i = 1; i < v.length; i++) {
-    var d = v[i][c['日付']]; d = d instanceof Date ? Utilities.formatDate(d, ss.getSpreadsheetTimeZone() || TZ, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10);
-    if (!want[d]) continue;
-    out.push({ date: d, author: String(v[i][c['作成者']] || ''), con: String(v[i][c['委託']] || ''), site: String(v[i][c['現場名']] || '').trim(), ninku: Number(v[i][c['人工']]) || 0,
-      names: [c['作業人員'], c['途中合流'], c['応援']].map(function (x) { return String(v[i][x] || ''); }).join('・').split(/[・、,，\s]+/).map(jissekiPerson_).filter(Boolean) });
-  }
+  var ss = SpreadsheetApp.openById(prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID)), out = [], tz = ss.getSpreadsheetTimeZone() || TZ, td = ymd_(new Date());
+  var fy = (Number(td.slice(5, 7)) < 4 ? Number(td.slice(0, 4)) - 1 : td.slice(0, 4)) + '-04-01', old = Object.keys(want).some(function (d) { return d < fy; });   // 前の年度の日報はアーカイブに移っている
+  (old ? ['日報データ', '日報アーカイブ'] : ['日報データ']).forEach(function (sn) {
+    var sh = ss.getSheetByName(sn); if (!sh || sh.getLastRow() < 2) return;
+    var v = sh.getDataRange().getValues(), h = v[0].map(String), c = {}, reg = h.indexOf('登録日時');
+    ['日付', '作成者', '委託', '現場名', '人工', '作業人員', '途中合流', '応援'].forEach(function (k) { c[k] = h.indexOf(k); if (c[k] < 0) throw new Error(sn + 'に「' + k + '」の列がありません'); });
+    for (var i = 1; i < v.length; i++) {
+      var d = v[i][c['日付']]; d = d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10);
+      if (!want[d]) continue;
+      var at = reg < 0 ? '' : v[i][reg];
+      out.push({ date: d, author: String(v[i][c['作成者']] || ''), con: String(v[i][c['委託']] || ''), site: String(v[i][c['現場名']] || '').trim(), ninku: Number(v[i][c['人工']]) || 0, at: at instanceof Date ? at.getTime() : 0,
+        raw: String(v[i][c['現場名']] || ''), mem: String(v[i][c['作業人員']] || '').split('・').filter(String),
+        names: [c['作業人員'], c['途中合流'], c['応援']].map(function (x) { return String(v[i][x] || ''); }).join('・').split(/[・、,，\s]+/).map(jissekiPerson_).filter(Boolean) });
+    }
+  });
   return out;
 }
-function jissekiSync_(dates, dry) {
-  var want = {}, ds; (dates || []).forEach(function (d) { d = String(d).slice(0, 10); if (/^\d{4}-\d\d-\d\d$/.test(d)) want[d] = 1; });
-  ds = Object.keys(want).sort().slice(0, 62); if (!ds.length) return { ok: false, error: '日付がありません' };
+/* opt.full＝足りない予定を作り、全員が日報を書いた日の数字も合わせる（日報アプリから呼ばれたとき）。opt.sweep＝直近7日分も見直す。opt.gone＝[{date,site}] 直した・消した日報の、前の日付と現場 */
+function jissekiSync_(dates, dry, opt) {
+  opt = opt || {};
+  var ok = /^\d{4}-\d\d-\d\d$/, asked = {}, want = {}, gone = {}, ds, key = function (d, s) { return d + '|' + String(s || '').replace(/\s+/g, ' ').trim(); };
+  (dates || []).forEach(function (d) { d = String(d).slice(0, 10); if (ok.test(d)) asked[d] = 1; });
+  if (opt.full) (opt.gone || []).slice(0, 30).forEach(function (g) { var d = String(g && g.date || '').slice(0, 10); if (ok.test(d) && g.site) { asked[d] = 1; gone[key(d, g.site)] = 1; } });
+  ds = Object.keys(asked).sort().slice(0, 62); if (!ds.length) return { ok: false, error: '日付がありません' };
+  asked = {}; ds.forEach(function (d) { asked[d] = want[d] = 1; });
+  if (opt.sweep) { for (var i = 0, t0 = ymd_(new Date()); i < 7; i++) want[addDays_(t0, -i)] = 1; ds = Object.keys(want).sort(); }
   var cal = calByName_(prop_('JISSEKI_CALENDAR', '日報実績')); if (!cal) return { ok: false, error: '「日報実績」のカレンダーが見つかりません' };
+  var lock = null;   // 2人が同時に送っても、同じ予定を2つ作らないように1つずつ（ほかのアプリの保存は待たせない、別の順番待ち）
+  if (opt.full && !dry) { lock = LockService.getUserLock(); if (!lock.tryLock(25000)) return { ok: false, error: '混み合っています' }; }
+  try { return jissekiRun_(cal, ds, asked, want, gone, dry, opt, key); } finally { if (lock) lock.releaseLock(); }
+}
+function jissekiRun_(cal, ds, asked, want, gone, dry, opt, key) {
   // 予定は現場名の書き方ごとに分かれているので、まず同じ書き方で当てる。空白などが違うだけで、ほかに似た名前がないときだけ、ゆるく当てる
-  var recs = jissekiRows_(want), sum = {}, loose = {}, key = function (d, s) { return d + '|' + String(s || '').replace(/\s+/g, ' ').trim(); };
-  recs.forEach(function (r) { var k = key(r.date, r.site), o = sum[k]; if (!o) { o = sum[k] = { n: 0, add: {} }; var lk = r.date + '|' + nameKey_(r.site); (loose[lk] = loose[lk] || []).push(o); } o.n += r.ninku; });
-  jissekiMissing_(recs).forEach(function (m) { var o = sum[key(m.date, m.site)]; o.n += m.ninku; o.add[m.author] = Math.round(((o.add[m.author] || 0) + m.ninku) * 100) / 100; });
-  var tz = Session.getScriptTimeZone() || TZ, seen = {}, evs = [], near = dayGap_(ds[0], ds[ds.length - 1]) <= ds.length + 7;
-  (near ? [[ds[0], ds[ds.length - 1]]] : ds.map(function (d) { return [d, d]; })).forEach(function (w) {   // 終日の予定は時差で前後の日にずれて出ることがあるので、前後1日広く読んで日付で選ぶ
-    cal.getEvents(day_(addDays_(w[0], -1)), day_(addDays_(w[1], 2))).forEach(function (ev) { var id = ev.getId(); if (seen[id] || !ev.isAllDayEvent()) return; seen[id] = 1; evs.push(ev); });
+  var recs = jissekiRows_(want), sum = {}, loose = {}, r1 = function (n) { return String(Math.round(n * 10) / 10); };
+  recs.forEach(function (r) {
+    var k = key(r.date, r.site), o = sum[k]; if (!r.site) return;
+    if (!o) { o = sum[k] = { date: r.date, site: r.raw, n: 0, own: 0, add: {}, mem: [], at: 0 }; var lk = r.date + '|' + nameKey_(r.site); (loose[lk] = loose[lk] || []).push(o); }
+    o.n += r.ninku; o.own += r.ninku; o.at = Math.max(o.at, r.at); r.mem.forEach(function (m) { if (o.mem.indexOf(m) < 0) o.mem.push(m); });
   });
-  var changed = [], checked = 0;
-  evs.forEach(function (ev) {
-    var d = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd'), t = String(ev.getTitle() || ''), m = t.match(/^([\s\S]*?)(\s*人工\s*)([\d.]+)\s*$/); if (!want[d] || !m) return;
-    var o = sum[key(d, m[1])], lo = loose[d + '|' + nameKey_(m[1])] || []; if (!o && lo.length === 1) o = lo[0]; if (!o) return; checked++;
-    var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・');
-    if (!add && String(ev.getDescription() || '').indexOf('日報なしの人：') < 0) return;   // 全員が日報を書いている予定は、日報のGASが書いた数字のまま
-    var n = String(Math.round(o.n * 10) / 10), desc = String(ev.getDescription() || ''), nd = desc.replace(/総人工：[\d.]+/, '総人工：' + n).replace(/\n?日報なしの人：[^\n]*/g, '') + (add ? '\n日報なしの人：' + add : '');
+  jissekiMissing_(recs).forEach(function (m) { var o = sum[key(m.date, m.site)]; if (!o) return; o.n += m.ninku; o.add[m.author] = Math.round(((o.add[m.author] || 0) + m.ninku) * 100) / 100; });
+  var tz = Session.getScriptTimeZone() || TZ, seen = {}, evs = [], spans = [];
+  ds.forEach(function (d) { var w = spans[spans.length - 1]; if (w && dayGap_(w[1], d) <= 7) w[1] = d; else spans.push([d, d]); });
+  spans.forEach(function (w) {   // 終日の予定は時差で前後の日にずれて出ることがあるので、前後1日広く読んで日付で選ぶ
+    cal.getEvents(day_(addDays_(w[0], -1)), day_(addDays_(w[1], 2))).forEach(function (ev) {
+      var id = ev.getId(); if (seen[id] || !ev.isAllDayEvent()) return; seen[id] = 1;
+      var d = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd'), m = String(ev.getTitle() || '').match(/^([\s\S]*?)(\s*人工\s*)([\d.]+)\s*$/);
+      if (want[d] && m) evs.push({ ev: ev, d: d, m: m, k: key(d, m[1]), desc: String(ev.getDescription() || '') });
+    });
+  });
+  evs.forEach(function (e) { var o = sum[e.k]; if (o && !o.e) { o.e = e; e.o = o; } });
+  evs.forEach(function (e) { if (sum[e.k] || gone[e.k]) return; var lo = loose[e.d + '|' + nameKey_(e.m[1])] || []; if (lo.length === 1 && !lo[0].e) { lo[0].e = e; e.o = lo[0]; } });
+  var changed = [], created = [], removed = [], checked = 0;
+  evs.forEach(function (e) {
+    var ev = e.ev, m = e.m, desc = e.desc, o = e.o;
+    if (!o) {   // 直した・消した日報の、前の現場の予定。日報がもう1つもなく、アプリが作った予定のときだけ消す
+      if (gone[e.k] && !sum[e.k] && /^総人工：/.test(desc)) { removed.push({ date: e.d, site: m[1] }); if (!dry) ev.deleteEvent(); }
+      return;
+    }
+    checked++;
+    var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・'), n = r1(o.n), was = desc.match(/総人工：([\d.]+)/);
+    if (!(opt.full && was) && !add && desc.indexOf('日報なしの人：') < 0) return;
+    if (!asked[e.d] && !(was && was[1] === m[3])) return;
+    var nd = desc.replace(/総人工：[\d.]+/, '総人工：' + n).replace(/\n?日報なしの人：[^\n]*/g, '') + (add ? '\n日報なしの人：' + add : '');
+    if (opt.full) nd = nd.replace(/作業人員：([^\n]*)/, function (all, x) {
+      var ex = x.split('・').filter(String), to = ex.filter(function (a) { return o.mem.indexOf(a) >= 0; }).concat(o.mem.filter(function (a) { return ex.indexOf(a) < 0; }));
+      return '作業人員：' + to.join('・');
+    });
     if (n === m[3] && nd === desc) return;
-    changed.push({ date: d, site: m[1], from: m[3], to: n, add: add });
+    changed.push({ date: e.d, site: m[1], from: m[3], to: n, add: add });
     if (dry) return;
     if (n !== m[3]) ev.setTitle(m[1] + m[2] + n);
     if (nd !== desc) ev.setDescription(nd);
+    if (opt.full) jissekiTag_(ev, o);
   });
-  return { ok: true, dry: !!dry, checked: checked, changed: changed };
+  if (opt.full) Object.keys(sum).forEach(function (k) {
+    var o = sum[k]; if (o.e || !(o.n > 0 || o.mem.length)) return;
+    if (!asked[o.date] && Date.now() - o.at < 180000) return;   // 送ったばかりの日報は、送った人の分として別に呼ばれるので待つ
+    var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・'), n = r1(o.n);
+    created.push({ date: o.date, site: o.site, to: n }); if (dry) return;
+    jissekiTag_(cal.createAllDayEvent(o.site + ' 人工' + n, day_(o.date), { description: '総人工：' + n + '\n作業人員：' + o.mem.join('・') + (add ? '\n日報なしの人：' + add : '') }), o);
+  });
+  return { ok: true, dry: !!dry, checked: checked, changed: changed, created: created, removed: removed };
+}
+/* 日報のGASが予定を見分けるのに使う札（現場・日報を書いた人の人工の合計・作業人員）を合わせておく */
+function jissekiTag_(ev, o) {
+  try { [['site', o.site], ['ninku', String(Math.round(o.own * 100) / 100)], ['members', o.mem.join('・')]].forEach(function (t) { if (ev.getTag(t[0]) !== t[1]) ev.setTag(t[0], t[1]); }); } catch (e) {}
 }
 function dayGap_(a, b) { return Math.round((day_(b) - day_(a)) / 864e5); }
