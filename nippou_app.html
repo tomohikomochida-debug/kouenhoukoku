@@ -932,6 +932,18 @@ document.getElementById('save').onclick=async ()=>{
   document.getElementById('modal').classList.add('show');
 };
 document.getElementById('modalBack').onclick=()=>document.getElementById('modal').classList.remove('show');
+/* 裏で送っている日報の知らせ。「電波」のことは、本当に送れなかったときだけ言う */
+let sendBusy=0;
+function sendNote(sending, photo){
+  sendBusy++;
+  toast('✓ 保存しました。会社へ送っています…'+(photo?'（写真つきなので、「届きました」と出るまで開いたままに）':''), 0);
+  sending.then(r=>{
+    sendBusy--; updateOutboxBadge();
+    if(r.status==='ok') toast(sendBusy?'✓ 1件届きました。残り'+sendBusy+'件を送っています…':'✓ 会社に届きました', sendBusy?0:4000);
+    else if(r.status==='offline') toast('会社まで届きませんでした。日報は「送信待ち」に残っています。電波が戻ったら自動で送ります', 10000);
+    else{ toast('会社で受け付けられない日報がありました', 4000); alert('保存に失敗しました：'+r.error+'\n\nこの日報は「送信待ち」に残しています。'); }
+  });
+}
 let saving=false;
 document.getElementById('modalConfirm').onclick=async ()=>{
   if(saving) return;            // 連打しても1回だけ
@@ -943,26 +955,19 @@ document.getElementById('modalConfirm').onclick=async ()=>{
   let stored=false;
   try{ await obxPut(item); stored=true; }catch(e){ console.warn('端末への保管に失敗',e); }
   try{
-    if(stored){ resetForm(); }              // 保管できたので入力欄は次の日報へ
     // 2) 送信（同じ送信IDなら何度送ってもスプレッドシートには1回だけ記録される）
     const sending=sendItem(item, !stored);
-    let r=null;
     if(stored){
-      // 電波が弱くて長引くときは5秒で画面を返し、送信は裏で続ける（日報はもう端末に残してある）
-      r=await Promise.race([sending, new Promise(res=>setTimeout(()=>res({status:'slow'}),5000))]);
-    }else{ r=await sending; }
-    document.getElementById('modal').classList.remove('show');
-    if(r.status==='slow'){
-      alert('電波が弱く、送信に時間がかかっています。\nこの日報は「送信待ち」に入れてあり、裏で送り続けます。このまま次の入力をして大丈夫です。');
-      sending.then(x=>{ if(x.status==='ok') toast('送信待ちの日報を送りました（'+x.saved+'件）'); updateOutboxBadge(); });
-    }else if(r.status==='ok'){
-      alert('保存しました（'+r.saved+'件）。続けて新しい日報を入力できます。');
-      if(!stored) resetForm();
-    }else if(r.status==='offline'){
-      if(stored) alert('電波が届かないため、この日報を「送信待ち」に入れました。\n電波が戻ったら自動で送ります。このまま次の入力をして大丈夫です。');
-      else alert('通信エラーで保存できませんでした。電波を確認して、もう一度お試しください。\n（下書きは残っています）');
+      // 端末に保管できたら待たせない。すぐ次の入力へ戻し、送信は裏で続ける
+      //（会社側はスプレッドシートとカレンダーに書くので、電波がよくても毎回5〜7秒かかる）
+      resetForm(); document.getElementById('modal').classList.remove('show');
+      sendNote(sending, rows.some(x=>(x.photos||[]).length));
     }else{
-      alert('保存に失敗しました：'+r.error+(stored?'\n\nこの日報は「送信待ち」に残しています。':''));
+      // 端末に保管できないときだけは、届くまで待つ
+      const r=await sending; document.getElementById('modal').classList.remove('show');
+      if(r.status==='ok'){ alert('保存しました（'+r.saved+'件）。続けて新しい日報を入力できます。'); resetForm(); }
+      else if(r.status==='offline') alert('通信エラーで保存できませんでした。電波を確認して、もう一度お試しください。\n（下書きは残っています）');
+      else alert('保存に失敗しました：'+r.error);
     }
   }finally{
     btn.disabled=false; btn.textContent='この内容で記録'; saving=false;
@@ -1298,8 +1303,9 @@ async function sendItem(item, noStore){
   if(inflight.has(item.id)) return {status:'offline'};
   inflight.add(item.id);
   try{
-    const res=await fetchT(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body:JSON.stringify({rows:item.rows, submitId:item.id})}, 90000);
+    const body=JSON.stringify({rows:item.rows, submitId:item.id});
+    // 写真のない日報は、送っている途中で画面を閉じても最後まで送る（keepalive は大きいと使えない）
+    const res=await fetchT(GAS_URL,{method:'POST',keepalive:body.length<9000,headers:{'Content-Type':'text/plain;charset=utf-8'},body}, 90000);
     const r=await res.json();
     if(r.ok){
       if(!noStore) await obxDel(item.id);
@@ -1362,7 +1368,8 @@ async function flushOutbox(manual){
   else if(manual && failed) toast('まだ電波が届かないようです。電波が戻ったら自動で送ります。');
 }
 async function updateOutboxBadge(){
-  const n=(await obxAll()).length;
+  const all=await obxAll(), n=all.length;
+  document.querySelector('#outboxBadge .ob-lbl').textContent=n&&all.every(x=>inflight.has(x.id))?'送信中':'送信待ち';
   document.getElementById('outboxCount').textContent=n;
   document.getElementById('outboxBadge').classList.toggle('show', n>0);
   return n;
@@ -1501,9 +1508,9 @@ function voiceBox(ta, getSite){
     try{ rec.start(); }catch(e){ rec=null; mic.classList.remove('rec'); mic.textContent='🎤 話して入力'; toast('音声入力を始められませんでした'); }
   };
 }
-function toast(msg){
+function toast(msg, ms){   // ms=0 は、次の知らせが出るまで出したまま
   const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
-  clearTimeout(toast._tm); toast._tm=setTimeout(()=>t.classList.remove('show'), 4000);
+  clearTimeout(toast._tm); if(ms!==0) toast._tm=setTimeout(()=>t.classList.remove('show'), ms||4000);
 }
 function initOutbox(){
   document.getElementById('outboxBadge').onclick=()=>{ document.getElementById('obScreen').style.display='flex'; renderOutbox(); };
