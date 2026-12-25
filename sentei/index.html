@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>剪定練習｜庭乃持田園</title>
 <link rel="icon" href="../icon-192.png" type="image/png">
-<meta name="claude:search" content="ケヤキの立体の木を回して見ながら、枝にさわって切る剪定の練習アプリ（試作）。さわった枝が赤くなり、切る位置は枝分かれにも枝の途中にも動かせる。「切る」「元に戻す」、「1年進める」で切り方ごとの翌年の伸び方を、年ごとに色を変えて3年後まで見せる。切る前とのくらべ、葉のある姿と冬姿の切り替えができる。遠くでは太い枝だけ、近づくと細い枝まで見える。緑の見出しと、淡い冬空を背にした一本の木の画面。剪定シミュレーター。">
+<meta name="claude:search" content="ケヤキ・モミジ・シラカシ・クロマツ・マテバシイの立体の木を回して見ながら、枝にさわって切る剪定の練習アプリ（試作）。さわった枝が赤くなり、切る位置は枝分かれにも枝の途中にも動かせる。「切る」「元に戻す」、「1年進める」で切り方ごとの翌年の伸び方を、年ごとに色を変えて3年後まで見せる。切る前とのくらべ、葉のある姿と冬姿の切り替えができる。遠くでは太い枝だけ、近づくと細い枝まで見える。緑の見出しと、淡い冬空を背にした一本の木の画面。剪定シミュレーター。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;
@@ -22,13 +22,16 @@ button:focus-visible,summary:focus-visible{outline:3px solid var(--ok);outline-o
 </head>
 <body>
 <style>
-header{flex:none;display:flex;align-items:center;gap:12px;background:var(--leaf);color:#fff;padding:8px 8px 8px 16px}
+header{flex:none;display:flex;align-items:center;gap:8px;background:var(--leaf);color:#fff;padding:8px 8px 8px 16px}
 h1{font-size:19px;line-height:1.2;margin:0}
-header p{flex:1;margin:0;font-size:14px;color:#d5e4da}
+h1{flex:1;white-space:nowrap}
+#treeBtn{min-height:44px;padding:0 10px;border:0;border-radius:10px;background:#fff;color:#214A37;font-size:15px;font-weight:700;white-space:nowrap}
+#treeBtn::after{content:"";display:inline-block;width:7px;height:7px;margin:0 2px 3px 8px;border:solid;border-width:0 2px 2px 0;rotate:45deg}
+@media(max-width:350px){h1{font-size:16px}#menuBtn{padding:0 8px!important}}
 #home{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 -4px 0 -8px;border:1px solid #ffffff66;border-radius:10px;color:#fff;font-size:20px;text-decoration:none}
 #menuBtn{min-height:44px;padding:0 14px;border:1px solid #ffffff66;border-radius:10px;background:none;font-size:15px}
 </style>
-<header><a id="home" href="../gakushu.html" aria-label="社内学習にもどる">←</a><h1>剪定練習</h1><p id="tree">ケヤキ・樹高 約12m</p><button id="menuBtn" type="button">メニュー</button></header>
+<header><a id="home" href="../gakushu.html" aria-label="社内学習にもどる">←</a><h1>剪定練習</h1><button id="treeBtn" type="button" aria-label="練習する木を選ぶ"><span id="tree"></span></button><button id="menuBtn" type="button">メニュー</button></header>
 
 <style>
 main{flex:1;position:relative;overflow:hidden;background:linear-gradient(#c3d6df,#e3e9e4 52%,#f3efe2 74%)}
@@ -54,8 +57,8 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 #err{position:absolute;inset:12px 12px auto;background:var(--danger);color:#fff;border-radius:10px;padding:12px 16px;font-size:15px}
 </style>
 <main id="stage">
-  <canvas id="view" aria-label="立体のケヤキ。指1本で回し、2本で大きくできます"></canvas>
-  <div id="load"><b id="loadText">ケヤキを用意しています</b><div><i id="loadBar"></i></div></div>
+  <canvas id="view" aria-label="立体の木。指1本で回し、2本で大きくできます"></canvas>
+  <div id="load"><b id="loadText">木を用意しています</b><div><i id="loadBar"></i></div></div>
   <details id="d-note" hidden><summary><span id="noteTitle"></span></summary><ul id="noteList"></ul></details>
   <div id="toast" role="status" hidden><span id="toastText"></span><button id="toastBtn" type="button"></button></div>
   <div id="slide" hidden>
@@ -98,11 +101,11 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 </section>
 
 <style>
-#menu{position:fixed;inset:0;z-index:5;background:#0008;display:flex;align-items:flex-end;justify-content:center}
-#sheet{width:100%;max-width:680px;max-height:86%;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);border-radius:16px 16px 0 0;padding:8px 16px calc(24px + env(safe-area-inset-bottom,0px))}
-#sheet>div{position:sticky;top:-8px;display:flex;align-items:center;justify-content:space-between;background:var(--paper);padding:8px 0;margin-bottom:4px;z-index:1}
+.cover{position:fixed;inset:0;z-index:5;background:#0008;display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:680px;max-height:86%;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);border-radius:16px 16px 0 0;padding:8px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+.sheet>div:first-child{position:sticky;top:-8px;display:flex;align-items:center;justify-content:space-between;background:var(--paper);padding:8px 0;margin-bottom:4px;z-index:1}
 h2{font-size:19px;margin:0}
-#sheet .b{min-height:48px;padding:0 18px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600}
+.sheet .b{min-height:48px;padding:0 18px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:600}
 #reset{width:100%;margin-bottom:12px}
 details{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;padding:0 14px}
 summary{min-height:52px;display:flex;align-items:center;justify-content:space-between;font-weight:700;cursor:pointer;list-style:none}
@@ -111,13 +114,25 @@ summary::after{content:"ひらく";font-size:14px;font-weight:400;color:var(--ba
 details ul{margin:0 0 14px;padding-left:1.3em}details li{margin-bottom:6px}
 details p{margin:0 0 14px}
 #speed{font-size:17px;font-weight:700}
+.pickTree{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;min-height:68px;margin-bottom:10px;padding:10px 14px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.pickTree b{font-size:18px}.pickTree span{grid-column:1/-1;font-size:14px;color:var(--bark)}.pickTree small{grid-area:1/2;align-self:center;font-size:13.5px;color:var(--ok);font-weight:700}
+.pickTree[aria-current]{border:2px solid var(--ok);background:var(--leaf-soft)}
 .fine{font-size:14px;color:var(--bark);overflow-wrap:anywhere}
 </style>
-<div id="menu" hidden>
-  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
-    <div><h2 id="menuTitle">メニュー</h2><button class="b" id="menuClose" type="button">とじる</button></div>
+<div id="ki" class="cover" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="kiTitle">
+    <div><h2 id="kiTitle">練習する木を選ぶ</h2><button class="b close" type="button">とじる</button></div>
+    <div id="kiList" class="list"></div>
+    <p class="fine">切った所は、木ごとに別々に残ります。</p>
+  </div>
+</div>
+<div id="menu" class="cover" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="menuTitle">
+    <div><h2 id="menuTitle">メニュー</h2><button class="b close" type="button">とじる</button></div>
     <button class="b" id="reset" type="button">最初の木に戻す</button>
-    <details id="d-how" open><summary>使い方</summary><ul>
+    <details id="d-tips" open><summary><span id="tipsTitle"></span></summary><ul id="tips"></ul></details>
+    <details id="d-how"><summary>使い方</summary><ul>
+      <li>上の木の名前を押すと、ほかの木に替えられる。</li>
       <li>指1本で回す。2本で広げると大きく、2本でずらすと場所が動く。</li>
       <li>遠くでは太い枝だけが見える。近づくほど細い枝が出てきて、さわれるようになる。</li>
       <li>枝にさわると、切れて落ちる部分が赤くなる。</li>
@@ -133,13 +148,14 @@ details p{margin:0 0 14px}
       <p>木を3秒ほど自動で回して、この端末でなめらかに動くかを調べます。</p>
       <p><button class="b" id="measure" type="button">測る</button></p><p id="speed" hidden></p><p class="fine" id="made"></p></details>
     <details id="d-about"><summary>この試作について</summary>
-      <p>伸びる本数や長さは、剪定の一般的な考え方をもとにした目安です。切っていない枝の、ふだんの伸びは省いています。太さや長さも、この木の中での目安です。</p>
+      <p>伸びる本数や長さは、剪定の一般的な考え方をもとにした目安で、木ごとの実測ではありません。木ごとの切り方は、社内の読み物（松の手入れ・剪定の基本）と、東京都・埼玉県・豊島区の剪定の資料を参考にしています。切っていない枝の、ふだんの伸びは省いています。太さや長さも、この木の中での目安です。</p>
       <p class="fine">木を描く部品：TreeGen 2.25.0（github.com/SamG-Coder/ProcThreeTree）、three.js 0.187.0。どちらもMITライセンス。全文は treegen.js の先頭にあります。</p></details>
   </div>
 </div>
 
 <script src="keyaki.js"></script>
-<script src="nobi.js"></script>
-<script src="app.js"></script>
+<script src="ki.js?v=2"></script>
+<script src="nobi.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
