@@ -5461,9 +5461,10 @@ function jissekiSync_(dates, dry) {
   var want = {}, ds; (dates || []).forEach(function (d) { d = String(d).slice(0, 10); if (/^\d{4}-\d\d-\d\d$/.test(d)) want[d] = 1; });
   ds = Object.keys(want).sort().slice(0, 62); if (!ds.length) return { ok: false, error: '日付がありません' };
   var cal = calByName_(prop_('JISSEKI_CALENDAR', '日報実績')); if (!cal) return { ok: false, error: '「日報実績」のカレンダーが見つかりません' };
-  var recs = jissekiRows_(want), sum = {}, key = function (d, s) { return d + '|' + nameKey_(s); };
-  recs.forEach(function (r) { var k = key(r.date, r.site), o = sum[k] = sum[k] || { n: 0, add: [] }; o.n += r.ninku; });
-  jissekiMissing_(recs).forEach(function (m) { var o = sum[key(m.date, m.site)]; o.n += m.ninku; o.add.push(m.author + m.ninku); });
+  // 予定は現場名の書き方ごとに分かれているので、まず同じ書き方で当てる。空白などが違うだけで、ほかに似た名前がないときだけ、ゆるく当てる
+  var recs = jissekiRows_(want), sum = {}, loose = {}, key = function (d, s) { return d + '|' + String(s || '').replace(/\s+/g, ' ').trim(); };
+  recs.forEach(function (r) { var k = key(r.date, r.site), o = sum[k]; if (!o) { o = sum[k] = { n: 0, add: {} }; var lk = r.date + '|' + nameKey_(r.site); (loose[lk] = loose[lk] || []).push(o); } o.n += r.ninku; });
+  jissekiMissing_(recs).forEach(function (m) { var o = sum[key(m.date, m.site)]; o.n += m.ninku; o.add[m.author] = Math.round(((o.add[m.author] || 0) + m.ninku) * 100) / 100; });
   var tz = Session.getScriptTimeZone() || TZ, seen = {}, evs = [], near = dayGap_(ds[0], ds[ds.length - 1]) <= ds.length + 7;
   (near ? [[ds[0], ds[ds.length - 1]]] : ds.map(function (d) { return [d, d]; })).forEach(function (w) {   // 終日の予定は時差で前後の日にずれて出ることがあるので、前後1日広く読んで日付で選ぶ
     cal.getEvents(day_(addDays_(w[0], -1)), day_(addDays_(w[1], 2))).forEach(function (ev) { var id = ev.getId(); if (seen[id] || !ev.isAllDayEvent()) return; seen[id] = 1; evs.push(ev); });
@@ -5471,10 +5472,12 @@ function jissekiSync_(dates, dry) {
   var changed = [], checked = 0;
   evs.forEach(function (ev) {
     var d = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd'), t = String(ev.getTitle() || ''), m = t.match(/^([\s\S]*?)(\s*人工\s*)([\d.]+)\s*$/); if (!want[d] || !m) return;
-    var o = sum[key(d, m[1])]; if (!o) return; checked++;
-    var n = String(Math.round(o.n * 10) / 10), desc = String(ev.getDescription() || ''), nd = desc.replace(/総人工：[\d.]+/, '総人工：' + n).replace(/\n?日報なしの人：[^\n]*/g, '') + (o.add.length ? '\n日報なしの人：' + o.add.join('・') : '');
+    var o = sum[key(d, m[1])], lo = loose[d + '|' + nameKey_(m[1])] || []; if (!o && lo.length === 1) o = lo[0]; if (!o) return; checked++;
+    var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・');
+    if (!add && String(ev.getDescription() || '').indexOf('日報なしの人：') < 0) return;   // 全員が日報を書いている予定は、日報のGASが書いた数字のまま
+    var n = String(Math.round(o.n * 10) / 10), desc = String(ev.getDescription() || ''), nd = desc.replace(/総人工：[\d.]+/, '総人工：' + n).replace(/\n?日報なしの人：[^\n]*/g, '') + (add ? '\n日報なしの人：' + add : '');
     if (n === m[3] && nd === desc) return;
-    changed.push({ date: d, site: m[1], from: m[3], to: n, add: o.add.join('・') });
+    changed.push({ date: d, site: m[1], from: m[3], to: n, add: add });
     if (dry) return;
     if (n !== m[3]) ev.setTitle(m[1] + m[2] + n);
     if (nd !== desc) ev.setDescription(nd);
