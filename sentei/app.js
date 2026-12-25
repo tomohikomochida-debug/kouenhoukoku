@@ -237,7 +237,7 @@ async function start() {
   // 木の大きさと真ん中。画面に収める広さや、見せる範囲の広さに使う
   const box = new T.Box3()
   for (let m = 0; m < ringAt[N0]; m++) box.expandByPoint(new V(mid[3 * m], mid[3 * m + 1], mid[3 * m + 2]))
-  const TOP = box.max.y, WIDE = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * (TREE.leaf ? 1.14 : 1.02), MID = box.getCenter(new V()), SCALE = TOP / 12.5
+  const TOP = box.max.y, WIDE = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * (TREE.wide || 1.02), MID = box.getCenter(new V()), SCALE = TOP / 12.5
   const centre = (i, q, out = new V()) => {
     const r = Math.min(rows[i] - 1, Math.floor(q)), f = q - r, m = 3 * (ringAt[i] + r)
     return out.set(mid[m] + (mid[m + 3] - mid[m]) * f, mid[m + 1] + (mid[m + 4] - mid[m + 1]) * f, mid[m + 2] + (mid[m + 5] - mid[m + 2]) * f)
