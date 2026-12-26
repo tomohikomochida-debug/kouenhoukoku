@@ -848,7 +848,7 @@ async function start() {
     const year = state.y + 1, before = leavesLeft(state.p), loss = Math.max(0, 1 - leavesLeft(state.cuts) / before)
     // 葉を多く落とすほど、残った芽は強く伸びる。松は反対に、落としすぎると弱る
     const power = RULE.pine ? Math.max(0.4, 1 - Math.max(0, loss - NOBI.leafLimit) * 1.6) : 1 + Math.min(0.7, Math.max(0, loss - 0.1) * 1.5)
-    const born = [], w = { stop: 0, fork: 0, thin: 0, base: 0, dead: 0, rot: 0, loss }, dead = { ...state.dead }
+    const born = [], w = { stop: 0, fork: 0, thin: 0, base: 0, dead: 0, loss }, dead = { ...state.dead }
     const add = (h, q, ang, len, kind) => { if (state.n + born.length < MORE) born.push([h, +q.toFixed(2), +ang.toFixed(2), +len.toFixed(2), +NOBI.radius(len).toFixed(4), year, kind]) }
     const tip = (i, dice) => {
       if (gone[i] || end[i] < Infinity) return
@@ -860,7 +860,6 @@ async function start() {
       const i = +key, q = state.cuts[key]
       if (gone[i] || state.p[key] === q) continue // 前の年までに切った所は、もう伸び終わっている
       const dice = nobiDice(i * 31 + year * 977 + Math.round(q * 100)), R0 = girth(i, q), { how, stay } = kindOfCut(i, q)
-      if (RULE.rot && R0 >= RULE.rot) w.rot++
       const burst = (list, kind) => {
         const low = i ? (baseCache[i] ??= baseStop(i)) + 0.05 : stops(0)[0] ?? 0
         list.forEach(({ down, ang, len }, k) => { const at = q - down / rowLength(i, q); if (at > low || !k) add(i, Math.max(at, Math.min(low, q - 0.05)), ang, len, kind) })
@@ -921,7 +920,6 @@ async function start() {
       w.fork && ['枝分かれで切り替えた所（' + w.fork + 'か所）', SAY.fork(w, c)],
       w.thin && ['枝分かれで切ったが、残した枝が細い所（' + w.thin + 'か所）', SAY.thin(w, c)],
       w.base && ['付け根で抜いた所（' + w.base + 'か所）', SAY.base(w, c)],
-      w.rot && ['太い切り口（太さ' + Math.round(RULE.rot * 200) + 'cm以上が' + w.rot + 'か所）', SAY.rot(w, c)],
       ['落とした葉', '木全体の約' + Math.round((w.loss || 0) * 100) + '%。' + ((w.loss || 0) > NOBI.leafLimit ? SAY.over(w, c) : SAY.under(w, c))],
       c.next && ['去年伸びた枝', '先が伸びて、横枝も出ました（' + ((c.next || 0) + (c.side || 0)) + '本）。'],
     ].filter(Boolean)
