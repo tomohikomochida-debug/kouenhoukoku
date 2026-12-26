@@ -5,14 +5,28 @@ const showError = (text) => { $('err').textContent = text; $('err').hidden = fal
 addEventListener('error', (e) => /ResizeObserver/.test(e.message) || showError('うまく動いていません。画面を開き直してください。（' + (e.message || '読み込みの失敗') + '）'))
 addEventListener('unhandledrejection', (e) => showError('うまく動いていません。画面を開き直してください。（' + (e.reason?.message || e.reason) + '）'))
 
+/* ---------- どの木を練習するか ---------- */
+// 木を選ぶと #名前 を付けて開き直す。次からは前に選んだ木で始まる。
+const TREE = (() => {
+  const by = (id) => TREES.find((t) => t.id === id)
+  let last = ''
+  try { last = localStorage.getItem('sentei_tree') } catch {}
+  const t = by(location.hash.slice(1)) || by(last) || TREES[0]
+  try { localStorage.setItem('sentei_tree', t.id) } catch {}
+  return t
+})()
+const RULE = NOBI_KI[TREE.id], SAY = { ...NOBI_SAY, ...NOBI_SAY_KI[TREE.id] }
+$('tree').textContent = TREE.name
+$('loadText').textContent = TREE.name + 'を用意しています'
+
 /* ---------- 残しておくもの ---------- */
 // 切った所は { 枝の番号: 切る位置 }。伸びた枝は shoots に足していき、n 本目までが今の木にある枝。
-// y は何年後か、p は1年進めたときに切ってあった所、w はその年の伸び方の説明に使う数。
-// 取り消しは、cuts・n・y・p・w の控えを積んでおく。
-const KEY = 'sentei_keyaki_3'
-const TREE_SEED = 12
-const FIRST = { cuts: {}, n: 0, y: 0, p: {}, w: null }
-let state = { ...FIRST, shoots: [], undo: [], redo: [], leaf: false }
+// y は何年後か、p は1年進めたときに切ってあった所、w はその年の伸び方の説明に使う数、dead は枯れた枝 { 枝の番号: ここから先 }。
+// 取り消しは、cuts・n・y・p・w・dead の控えを積んでおく。木ごとに別々に残す。
+const keyOf = (t) => 'sentei_' + t.id + '_' + t.form
+const KEY = keyOf(TREE)
+const FIRST = { cuts: {}, n: 0, y: 0, p: {}, w: null, dead: {} }
+let state = { ...FIRST, shoots: [], undo: [], redo: [], leaf: !!TREE.leaf }
 let saved = true
 const valid = (s) => s && typeof s.cuts === 'object' && Array.isArray(s.undo) && Array.isArray(s.redo)
 try {
@@ -20,20 +34,50 @@ try {
   // 前の形で残した木を引き継ぐ。1 は芯の枝を足す前なので、形が変わった芯の切り口だけは外す
   const same = (cuts) => Object.fromEntries(Object.entries(cuts).filter(([i]) => +i > 0 && +i < 2657))
   const older = (s, fix) => s && { ...FIRST, shoots: [], cuts: fix(s.cuts), undo: s.undo.map((c) => ({ ...FIRST, cuts: fix(c) })), redo: s.redo.map((c) => ({ ...FIRST, cuts: fix(c) })), leaf: !!s.leaf }
-  state = read(KEY) || older(read('sentei_keyaki_2'), (c) => c) || older(read('sentei_keyaki_1'), same) || state
+  state = read(KEY) || (TREE.id !== 'keyaki' ? null : older(read('sentei_keyaki_2'), (c) => c) || older(read('sentei_keyaki_1'), same)) || state
+  if (!state.dead) state.dead = {}
 } catch {}
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); saved = true } catch { saved = false }
 }
 
-/* ---------- メニュー（スマホの「戻る」でも閉じる） ---------- */
-const openMenu = (on) => { $('menu').hidden = !on; if (on) $('menuClose').focus({ preventScroll: true }) }
-const syncMenu = () => openMenu(location.hash === '#menu')
-addEventListener('hashchange', syncMenu)
-$('menuBtn').onclick = () => { location.hash = 'menu'; openMenu(true) }
-const closeMenu = () => { try { history.replaceState(null, '', location.pathname + location.search) } catch {} openMenu(false) }
-$('menuClose').onclick = closeMenu
-$('menu').onclick = (e) => { if (e.target === $('menu')) closeMenu() }
+/* ---------- メニューと、木を選ぶ画面（スマホの「戻る」でも閉じる） ---------- */
+const SHEETS = ['menu', 'ki']
+const openSheet = (name) => {
+  for (const id of SHEETS) $(id).hidden = id !== name
+  if (name) $(name).querySelector('.close').focus({ preventScroll: true })
+}
+addEventListener('hashchange', () => openSheet(SHEETS.find((id) => location.hash === '#' + id)))
+const showSheet = (name) => { location.hash = name; openSheet(name) }
+const closeMenu = () => { try { history.replaceState(null, '', location.pathname + location.search) } catch {} openSheet() }
+$('menuBtn').onclick = () => showSheet('menu')
+$('treeBtn').onclick = () => { listTrees(); showSheet('ki') }
+for (const id of SHEETS) {
+  $(id).querySelector('.close').onclick = closeMenu
+  $(id).onclick = (e) => { if (e.target === $(id)) closeMenu() }
+}
+function listTrees() {
+  $('kiList').replaceChildren(...TREES.map((t) => {
+    const b = document.createElement('button'), name = document.createElement('b'), note = document.createElement('span'), now = document.createElement('small')
+    b.type = 'button'; b.className = 'pickTree'
+    if (t === TREE) b.setAttribute('aria-current', 'true')
+    name.textContent = t.name; note.textContent = t.note
+    let s = t === TREE ? state : null
+    if (!s) try { s = JSON.parse(localStorage.getItem(keyOf(t))) } catch {}
+    const n = Object.keys(s?.cuts || {}).length
+    now.textContent = (t === TREE ? '練習中' : '') + (n || s?.y ? (t === TREE ? '・' : '') + '切った所 ' + n + 'か所' + (s.y ? '・' + s.y + '年後' : '') : '')
+    b.append(name, note, now)
+    b.onclick = () => {
+      if (t === TREE) return closeMenu()
+      try { localStorage.setItem('sentei_tree', t.id) } catch {}
+      try { history.replaceState(null, '', '#' + t.id) } catch { location.hash = t.id }
+      location.reload()
+    }
+    return b
+  }))
+}
+$('tips').replaceChildren(...NOBI_TIPS[TREE.id].map((text) => { const li = document.createElement('li'); li.textContent = text; return li }))
+$('tipsTitle').textContent = TREE.name + 'の切り方'
 for (const d of document.querySelectorAll('details')) {
   const k = 'sentei_fold_' + d.id
   try { const v = localStorage.getItem(k); if (v) d.open = v === '1' } catch {}
@@ -127,7 +171,7 @@ async function start() {
 
   /* ---------- 木 ---------- */
   const t0 = performance.now()
-  const tree = createTree({ ...KEYAKI, branchSketch: keyakiSketch(TREE_SEED) })
+  const tree = createTree({ ...TREE.recipe, ...(TREE.sketch && { branchSketch: TREE.sketch() }) })
   const madeMs = performance.now() - t0
   scene.add(tree)
   const bark = tree.getObjectByName('bark'), leaf = tree.getObjectByName('leaf')
@@ -148,7 +192,7 @@ async function start() {
   for (let i = 0; i < CAP; i++) first[i + 1] = first[i] + (rows[i] + 1) * (sides[i] + 1)
   for (let i = 1; i < N; i++) if (host[i] >= 0) { const h = host[i]; seat[i] = skip[h] + link[3 * i + 1] * (rows[h] - skip[h]) }
   // 混み具合。枝の番号は変えず、間引く枝だけを決める（数を小さくすると、もっとすける）
-  const THIN = { core: 3, sub: 3, shoot: 4 } // 何本に1本を間引くか：芯の枝・枝の枝・小枝
+  const THIN = TREE.thin // 何本に1本を間引くか：芯の枝・枝の枝・小枝
   const drop = new Uint8Array(CAP)
   {
     const depth = new Uint8Array(N), core = new Uint8Array(N), n = { core: 0, sub: 0, shoot: 0 }
@@ -190,6 +234,10 @@ async function start() {
     thick[m] = d / sides[i]
   }
   const V = T.Vector3
+  // 木の大きさと真ん中。画面に収める広さや、見せる範囲の広さに使う
+  const box = new T.Box3()
+  for (let m = 0; m < ringAt[N0]; m++) box.expandByPoint(new V(mid[3 * m], mid[3 * m + 1], mid[3 * m + 2]))
+  const TOP = box.max.y, WIDE = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * (TREE.wide || 1.02), MID = box.getCenter(new V()), SCALE = TOP / 12.5
   const centre = (i, q, out = new V()) => {
     const r = Math.min(rows[i] - 1, Math.floor(q)), f = q - r, m = 3 * (ringAt[i] + r)
     return out.set(mid[m] + (mid[m + 3] - mid[m]) * f, mid[m + 1] + (mid[m + 4] - mid[m + 1]) * f, mid[m + 2] + (mid[m + 5] - mid[m + 2]) * f)
@@ -208,7 +256,7 @@ async function start() {
   const sizeOfTree = size.slice(0, N0)
   let order = Array.from({ length: N }, (_, i) => i).sort((a, b) => size[b] - size[a] || a - b)
   // 画面の上で、枝の半径がこの大きさ（点）より細くなったら隠す。全体を見たときは FAR、近づくほど NEAR に寄る
-  const FAR = 1.05, NEAR = 0.35
+  const FAR = TREE.far, NEAR = 0.35
   let wholeDistance = 26
   let finest = 0 // いま見えている一番細い枝の半径（m）
   const countOver = (r) => { let a = 0, b = N; while (a < b) { const m = (a + b) >> 1; size[order[m]] >= r ? (a = m + 1) : (b = m) } return a }
@@ -313,10 +361,12 @@ async function start() {
     return e.clone().multiplyScalar(Math.cos(ang)).addScaledVector(axis.clone().cross(e), Math.sin(ang))
   }
   const leafUv = Array.from({ length: 6 }, (_, k) => [crown.attributes.uv.getX(k), crown.attributes.uv.getY(k)])
+  const [uLow, uHigh, vLow, vHigh] = [0, 1].flatMap((n) => [Math.min(...leafUv.map((p) => p[n])), Math.max(...leafUv.map((p) => p[n]))])
   const leafAt = (k) => new V().fromBufferAttribute(crown.attributes.position, k)
   const leafLong = leafAt(1).distanceTo(leafAt(4)), leafWide = leafAt(0).distanceTo(leafAt(2)), leafRoot = centre(crown.rigLinks[0], leafSeat[0])
   const leafTurned = leafRoot.distanceTo(leafAt(4)) < leafRoot.distanceTo(leafAt(1))
   let laid = ''
+  const barkColor = wood.attributes.color.array.slice(), deadTone = new T.Color(NOBI.dead).toArray(), deadLimbs = []
   function layShoots() {
     const key = comparing ? 'before' : state.n + '/' + state.y
     if (key === laid) return
@@ -326,6 +376,8 @@ async function start() {
     baseCache.length = Math.min(baseCache.length, N0)
     size.set(sizeOfTree)
     sprigLimb.length = sprigSeat.length = 0
+    for (const i of deadLimbs) for (let v = first[i]; v < first[i + 1]; v++) { swell.setX(v, 0); col.array.set(barkColor.subarray(3 * v, 3 * v + 3), 3 * v) }
+    deadLimbs.length = 0
     const P = sprig.attributes.position, Q = sprig.attributes.normal, U = sprig.attributes.uv, C = sprig.attributes.color
     N = N0 + list.length
     list.forEach(([h, q, ang, len, r0, born, kind], k) => {
@@ -357,13 +409,18 @@ async function start() {
         const L = side.multiplyScalar(0.85).addScaledVector(along, 0.5).normalize(), face = UP.clone().projectOnPlane(L).normalize(), W = L.clone().cross(face)
         const long = leafLong * (1 + 0.35 * dice()), wide = leafWide * (long / leafLong), v0 = sprigLimb.length * 6
         leafUv.forEach(([a, c], e) => {
-          const l = (leafTurned ? 0.5 - c : c) * 2 * long, w = (a * 2 - 0.5) * wide
+          const v = (c - vLow) / (vHigh - vLow), l = (leafTurned ? 1 - v : v) * long, w = ((a - uLow) / (uHigh - uLow) - 0.5) * wide
           P.setXYZ(v0 + e, b.x + L.x * l + W.x * w, b.y + L.y * l + W.y * w, b.z + L.z * l + W.z * w)
           Q.setXYZ(v0 + e, face.x, face.y, face.z); U.setXY(v0 + e, a, c); C.setXYZ(v0 + e, ...leafTone)
         })
         sprigLimb.push(i); sprigSeat.push(at)
       }
     })
+    if (!comparing) for (const key in state.dead) { // 枯れ込んだ所。0.6 は「色は塗るが、あまり太くしない」印
+      const i = +key
+      deadLimbs.push(i)
+      for (let v = first[i] + Math.ceil(state.dead[key]) * (sides[i] + 1); v < first[i + 1]; v++) { swell.setX(v, 0.6); col.setXYZ(v, ...deadTone) }
+    }
     const a = 3 * first[N0], b = 3 * first[N]
     pos.array.set(orig.subarray(a, b), a); redWood.attributes.position.array.set(orig.subarray(a, b), a)
     for (const g of [nor, col, uv, swell, P, Q, U, C]) g.needsUpdate = true
@@ -414,7 +471,7 @@ async function start() {
     if (!pick) return
     const last = Math.min(rows[pick.i], end[pick.i])
     centre(pick.i, pick.q, focusFrom); centre(pick.i, last, focusTo)
-    focus.near.value = T.MathUtils.clamp(1 + 0.35 * focusFrom.distanceTo(focusTo), 1.6, 3)
+    focus.near.value = T.MathUtils.clamp(1 + 0.35 * focusFrom.distanceTo(focusTo), 1.6, 3) * Math.max(0.55, SCALE)
     const h = host[pick.i]
     let limb = pick.i
     while (host[limb] > 0) limb = host[limb]
@@ -593,13 +650,12 @@ async function start() {
 
   /* ---------- 見る ---------- */
   ctl.enableDamping = true; ctl.dampingFactor = 0.12; ctl.rotateSpeed = 0.75; ctl.zoomToCursor = true
-  ctl.minDistance = 0.7; ctl.maxDistance = 45; ctl.maxPolarAngle = Math.PI * 0.6
-  const TOP = 12.5, WIDE = 10.4
+  ctl.minDistance = 0.7 * Math.max(0.5, SCALE); ctl.maxDistance = 45; ctl.maxPolarAngle = Math.PI * 0.6
   function fit() {
     const tan = Math.tan((cam.fov * Math.PI) / 360)
-    const d = Math.max((TOP * 1.12) / 2 / tan, WIDE / 2 / tan / cam.aspect) + 1.5
-    ctl.target.set(0, TOP * 0.49, 0)
-    cam.position.set(d * 0.22, TOP * 0.44, d * 0.975)
+    const d = Math.max((TOP * 1.12) / 2 / tan, WIDE / 2 / tan / cam.aspect) + 1.5 * SCALE
+    ctl.target.set(MID.x, TOP * 0.49, MID.z)
+    cam.position.set(MID.x + d * 0.22, TOP * 0.44, MID.z + d * 0.975)
     ctl.update(); wholeDistance = cam.position.distanceTo(ctl.target); setDetail()
     if (shownWhole !== shown) { shownWhole = shown; R.shadowMap.needsUpdate = true }
     draw()
@@ -745,7 +801,7 @@ async function start() {
   ctl.addEventListener('end', () => { if (pick) show() }) // 近づくと枝分かれの数が変わる
 
   /* ---------- 切る・戻す ---------- */
-  const snap = () => ({ cuts: state.cuts, n: state.n, y: state.y, p: state.p, w: state.w })
+  const snap = () => ({ cuts: state.cuts, n: state.n, y: state.y, p: state.p, w: state.w, dead: state.dead || {} })
   function change(next) {
     state.undo.push(snap()); if (state.undo.length > 80) state.undo.shift()
     state.redo = []; Object.assign(state, next)
@@ -784,12 +840,22 @@ async function start() {
     const stay = kids[i].filter((k) => !gone[k] && !pulled(k) && seat[k] < q && q <= forkEnd(i, k) + 0.06).sort((a, b) => thick[ringAt[b] + skip[b]] - thick[ringAt[a] + skip[a]])[0]
     return stay == null ? { how: 'stop' } : { how: 'fork', stay }
   }
+  // その枝の、切り口より手前に葉が残るか（松は、葉のある所からしか芽が出ない）
+  const leafFrom = new Float32Array(CAP).fill(Infinity)
+  for (let l = 0; l < leafCount; l++) { const i = crown.rigLinks[2 * l]; leafFrom[i] = Math.min(leafFrom[i], leafSeat[l]) }
+  const leafy = (i, q) => (i >= N0 ? q > 0.6 : q > leafFrom[i] + 0.05)
   function growYear() {
     const year = state.y + 1, before = leavesLeft(state.p), loss = Math.max(0, 1 - leavesLeft(state.cuts) / before)
-    const power = 1 + Math.min(0.7, Math.max(0, loss - 0.1) * 1.5) // 葉を多く落とすほど、残った芽は強く伸びる
-    const born = [], w = { stop: 0, fork: 0, thin: 0, base: 0, loss }
+    // 葉を多く落とすほど、残った芽は強く伸びる。松は反対に、落としすぎると弱る
+    const power = RULE.pine ? Math.max(0.4, 1 - Math.max(0, loss - NOBI.leafLimit) * 1.6) : 1 + Math.min(0.7, Math.max(0, loss - 0.1) * 1.5)
+    const born = [], w = { stop: 0, fork: 0, thin: 0, base: 0, dead: 0, loss }, dead = { ...state.dead }
     const add = (h, q, ang, len, kind) => { if (state.n + born.length < MORE) born.push([h, +q.toFixed(2), +ang.toFixed(2), +len.toFixed(2), +NOBI.radius(len).toFixed(4), year, kind]) }
-    const tip = (i, dice) => { if (!gone[i] && end[i] === Infinity) add(i, rows[i], 0, nobiLead(power, dice), 'lead') }
+    const tip = (i, dice) => {
+      if (gone[i] || end[i] < Infinity) return
+      const len = nobiLead(RULE, power, dice)
+      add(i, rows[i], 0, len, 'lead')
+      if (RULE.whorl) for (const ang of [1.35, -1.35]) add(i, rows[i] - 0.12, ang, len * (0.5 + 0.15 * dice()), 'side')
+    }
     for (const key in state.cuts) {
       const i = +key, q = state.cuts[key]
       if (gone[i] || state.p[key] === q) continue // 前の年までに切った所は、もう伸び終わっている
@@ -800,14 +866,18 @@ async function start() {
       }
       if (how === 'base') {
         w.base++
-        for (const b of nobiBase(R0, power, dice)) { const h = host[i], at = seat[i] + b.along / rowLength(h, seat[i]); if (at < end[h] - 0.1 && at < rows[h]) add(h, at, b.ang, b.len, 'base') }
-      } else if (how === 'fork' && girth(stay, skip[stay]) >= R0 * NOBI.third) {
+        for (const b of nobiBase(RULE, R0, power, dice)) { const h = host[i], at = seat[i] + b.along / rowLength(h, seat[i]); if (at < end[h] - 0.1 && at < rows[h]) add(h, at, b.ang, b.len, 'base') }
+      } else if (how === 'fork' && girth(stay, skip[stay]) >= R0 * RULE.third) {
         w.fork++
         tip(stay, dice)
         kids[stay].filter((k) => k < N0).slice(-3).forEach((k) => tip(k, dice))
+      } else if (RULE.pine && !leafy(i, q)) { // 葉のない所で止めた：手前の枝分かれまで枯れ込む
+        w.dead++
+        const live = kids[i].filter((k) => !gone[k] && seat[k] < q).map((k) => seat[k])
+        dead[i] = live.length ? Math.max(...live) + 0.3 : skip[i]
       } else {
         w[how === 'fork' ? 'thin' : 'stop']++
-        burst(nobiStop(R0, power, dice, how === 'fork' ? 0.6 : 1), how === 'fork' ? 'thin' : 'stop')
+        burst(nobiStop(RULE, R0, power, dice, how === 'fork' ? 0.6 : 1), how === 'fork' ? 'thin' : 'stop')
         if (how === 'fork') tip(stay, dice)
       }
     }
@@ -815,26 +885,27 @@ async function start() {
     for (let i = N0; i < N; i++) {
       const [, , , len, , bornAt] = state.shoots[i - N0], dice = nobiDice(i * 13 + year)
       if (gone[i] || end[i] < Infinity || bornAt !== state.y) continue
-      add(i, SR, 0, len * 0.5, 'next')
-      if (len > 0.45) for (const [at, side] of [[4.7, 1.2], [3.4, -1.3]]) add(i, at, side + (dice() - 0.5) * 0.6, len * (0.26 + 0.12 * dice()), 'side')
+      add(i, SR, 0, len * (RULE.pine ? 0.85 : 0.5), 'next')
+      if (RULE.pine ? len > 0.1 : len > 0.45) for (const [at, side, share] of RULE.sides) add(i, at, side + (dice() - 0.5) * 0.4, len * share * (0.8 + 0.4 * dice()), 'side')
     }
     // 葉を落としすぎると、幹や大枝から胴吹きが出る
     const big = []
-    for (let i = 0; i < N0; i++) if (!gone[i] && (host[i] >= 0 || !i) && thick[ringAt[i] + skip[i]] > 0.045 && rows[i] > 7) big.push(i)
+    for (let i = 0; i < N0; i++) if (!gone[i] && (host[i] >= 0 || !i) && thick[ringAt[i] + skip[i]] > 0.045 * Math.max(0.6, SCALE) && rows[i] > 7) big.push(i)
     const dice = nobiDice(year * 7 + big.length)
-    for (let k = nobiFlush(loss); k > 0 && big.length; k--) {
+    for (let k = nobiFlush(RULE, loss); k > 0 && big.length; k--) {
+      if (dice() < (RULE.root || 0)) { add(0, rows[0] * (0.01 + 0.03 * dice()), dice() * 6.28, 0.4 + 0.7 * dice() * power, 'root'); continue }
       const i = big[Math.floor(dice() ** 1.6 * big.length)], low = i ? (baseCache[i] ??= baseStop(i)) + 0.3 : rows[0] * 0.2, high = Math.min(rows[i] * 0.75, end[i] - 0.3)
       if (high > low) add(i, low + (high - low) * dice(), (dice() - 0.5) * 4.4, 0.25 + 0.55 * dice() * power, 'flush')
     }
-    return { born, w }
+    return { born, w, dead }
   }
   $('grow').onclick = () => {
     if (comparing) { comparing = false; build() }
     if (!state.y && !Object.keys(state.cuts).length) return toast('先に、枝を切ってください')
     if (state.y >= NOBI.lastYear) return toast('進められるのは' + NOBI.lastYear + '年後までです')
-    const { born, w } = growYear()
+    const { born, w, dead } = growYear()
     state.shoots = state.shoots.slice(0, state.n).concat(born)
-    change({ n: state.n + born.length, y: state.y + 1, p: { ...state.cuts }, w }); settle()
+    change({ n: state.n + born.length, y: state.y + 1, p: { ...state.cuts }, w, dead }); settle()
   }
   function showNote() {
     const on = state.y > 0 && !pick && !comparing
@@ -844,11 +915,12 @@ async function start() {
     for (const s of state.shoots.slice(0, state.n)) if (s[5] === state.y) c[s[6]] = (c[s[6]] || 0) + 1
     $('noteTitle').textContent = state.y + '年後：なぜこう伸びた？'
     const lines = [
-      w.stop && ['途中で止めた所（' + w.stop + 'か所）', '先の芽がなくなり、切り口に近い芽がいっせいに立ちました（' + (c.stop || 0) + '本）。残す枝を選んで、ほかは早めに外します。'],
-      w.fork && ['枝分かれで切り替えた所（' + w.fork + 'か所）', '残した枝が先に立って、すなおに伸びました。切り口からはほとんど出ません。'],
-      w.thin && ['枝分かれで切ったが、残した枝が細い所（' + w.thin + 'か所）', '切り口の3分の1より細い枝では引き継げず、切り口の近くから吹きました（' + (c.thin || 0) + '本）。'],
-      w.base && ['付け根で抜いた所（' + w.base + 'か所）', c.base ? '太い枝を抜いた所だけ、まわりから少し吹きました（' + c.base + '本）。' : 'ほとんど出ません。'],
-      ['落とした葉', '木全体の約' + Math.round((w.loss || 0) * 100) + '%。' + (c.flush ? '4分の1を超えたので、幹や大枝から胴吹きが出ました（' + c.flush + '本）。' : '4分の1までなので、幹や大枝の胴吹きは出ていません。')],
+      w.stop && ['途中で止めた所（' + w.stop + 'か所）', SAY.stop(w, c)],
+      w.dead && ['葉のない所で止めた所（' + w.dead + 'か所）', '松は、葉のない枝からは芽が出ません。手前の枝分かれまで枯れ込みました（灰色の所）。枯れた所は、付け根か枝分かれで外します。'],
+      w.fork && ['枝分かれで切り替えた所（' + w.fork + 'か所）', SAY.fork(w, c)],
+      w.thin && ['枝分かれで切ったが、残した枝が細い所（' + w.thin + 'か所）', SAY.thin(w, c)],
+      w.base && ['付け根で抜いた所（' + w.base + 'か所）', SAY.base(w, c)],
+      ['落とした葉', '木全体の約' + Math.round((w.loss || 0) * 100) + '%。' + ((w.loss || 0) > NOBI.leafLimit ? SAY.over(w, c) : SAY.under(w, c))],
       c.next && ['去年伸びた枝', '先が伸びて、横枝も出ました（' + ((c.next || 0) + (c.side || 0)) + '本）。'],
     ].filter(Boolean)
     $('noteList').replaceChildren(...lines.map(([head, text]) => { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = head; li.append(b, document.createElement('br'), text); return li }))
@@ -867,7 +939,7 @@ async function start() {
     toast('最初の木に戻しました', '元に戻す', undo)
   }
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { if (!$('menu').hidden) closeMenu(); else if (pick) setPick(null) }
+    if (e.key === 'Escape') { if (SHEETS.some((id) => !$(id).hidden)) closeMenu(); else if (pick) setPick(null) }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
   })
 
@@ -876,7 +948,6 @@ async function start() {
     $('onPick').hidden = !pick; $('onIdle').hidden = !!pick
     showSlide(); showNote()
     $('grow').style.visibility = pick || comparing ? 'hidden' : ''
-    $('tree').textContent = 'ケヤキ・' + (comparing ? '切る前' : state.y ? state.y + '年後' : '樹高 約12m')
     if (pick) {
       const cm = girth(pick.i, pick.q) * 200, len = lengthFrom(pick.i, pick.q)
       $('sayMain').textContent = '切り口 約' + (cm < 1 ? '1cm以下' : Math.round(cm) + 'cm')
@@ -906,7 +977,7 @@ async function start() {
   /* ---------- 動きの軽さ ---------- */
   $('made').textContent = '木を作るのにかかった時間：' + (madeMs / 1000).toFixed(1) + '秒'
   $('measure').onclick = () => {
-    openMenu(false); setPick(null); fit()
+    openSheet(); setPick(null); fit()
     ctl.enabled = false
     const axis = new V(0, 1, 0), from = cam.position.clone().sub(ctl.target)
     let n = 0, t1 = 0, worst = 0, last = 0
@@ -921,7 +992,7 @@ async function start() {
       const fps = n / ((t - t1) / 1000)
       $('speed').textContent = '1秒に' + Math.round(fps) + 'コマ：' + (fps >= 40 ? 'なめらかです' : fps >= 22 ? '使えますが、少しカクつきます' : '重いです。軽くする直しが必要です')
       $('speed').hidden = false; $('d-speed').open = true
-      location.hash = 'menu'; openMenu(true)
+      showSheet('menu')
     }
     requestAnimationFrame(step)
   }
