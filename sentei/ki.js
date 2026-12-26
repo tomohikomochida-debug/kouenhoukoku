@@ -189,12 +189,53 @@ function matebaSketch(seed) {
   return B.finish(8, 2.3)
 }
 
+// ソメイヨシノ：太く短い幹が、低い所で3〜5本の大枝に分かれる。大枝はくねりながら横へ広く張り、枝先は少し垂れる。
+// 枝張りは樹高の1.2倍ほど。盃をふせたような、横に広い樹冠
+function sakuraSketch(seed) {
+  const B = boneMaker(seed, 0.27), { j, V, dir, grow, fill, shell } = B
+  const trunk = B.trunk([[0.008, 0.07, 0.002], [0.025, 0.14, 0.006], [0.05, 0.21, 0.004], [0.06, 0.3, -0.016], [0.035, 0.4, -0.045], [0.045, 0.51, -0.07], [0.09, 0.62, -0.07], [0.11, 0.74, -0.04], [0.15, 0.86, -0.035], [0.16, 0.95, -0.02]])
+  const shape = (y) => 0.61 * (y > 0.52 ? Math.pow(Math.max(0, 1 - ((y - 0.52) / 0.5) ** 2.2), 0.55) : Math.sqrt(Math.max(0.55, 1 - ((0.52 - y) / 0.36) ** 2)))
+  // 枝先の向き：上のほうは立ち、下のほうは水平から少し垂れる
+  const hang = (p, v) => V.unit(V.add(V.add(flat(p), v, 0.5), [0, 1, 0], p[1] > 0.75 ? 0.55 : p[1] > 0.5 ? 0.12 : -0.22))
+  // [幹の高さ, 向き, 出る角度, 先の高さ, 輪郭に対する張り, 太さ]
+  const limbs = [[0.2, 3.0, 0.85, 0.62, 0.86, 1.6], [0.235, 0.35, 0.95, 0.52, 0.88, 1.5], [0.27, 4.75, 0.8, 0.66, 0.84, 1.4], [0.33, 1.7, 0.75, 0.7, 0.84, 1.35], [0.46, 5.75, 0.7, 0.8, 0.72, 1.15], [0.56, 2.6, 0.65, 0.87, 0.62, 1.05]].map(([t, az, open, y, k, stout]) => {
+    const r = shape(y) * k
+    return grow(trunk, t, dir(az, open), [0.04 + r * Math.cos(az), y, r * Math.sin(az)], dir(az + j(0.4), 1.3), { wave: 0.075, bow: 0.42, stout, shoots: 1, reach: 0.5, n: 14 })
+  })
+  // 大枝から横へ出る太い枝。左右に振れながら、すき間を埋める
+  const arms = limbs.slice(0, 5).flatMap((m, i) => [[0.3, -0.7, 0.44], [0.48, 0.65, 0.62], [0.66, -0.45, 0.78]].map(([t, turn, y], k) => {
+    const end = m.pts.at(-1), az = Math.atan2(end[2], end[0]) + turn * (i % 2 ? -1 : 1) + j(0.12), h = y + j(0.04), r = shape(h) * (0.9 - 0.06 * k)
+    return grow(m, t + j(0.02), dir(az, 1.05 - 0.2 * k), [0.03 + r * Math.cos(az), h, r * Math.sin(az)], dir(az, k === 2 ? 0.8 : 1.45), { wave: 0.065, stout: 1.1, shoots: 2, reach: 0.7, n: 9 })
+  }))
+  const seconds = fill(shell(42, 0.34, 0.97, shape, 0.8, 0.9), [trunk, ...limbs, ...arms], { from: 0.32, spread: [0.45, 1.1], finish: hang, gap: 0.055, far: 0.8, sag: 0.2, wave: 0.05, shoots: 2, reach: 0.9, n: 7 })
+  fill(shell(122, 0.3, 0.99, shape, 1, 0.5), [trunk, ...limbs, ...arms, ...seconds], { from: 0.3, spread: [0.45, 1.1], finish: hang, gap: 0.035, far: 0.9, sag: 0.3, wave: 0.04, shoots: 2, reach: 1.15, n: 6 })
+  return B.finish(9, 2.3)
+}
+
+// イチョウ：芯がてっぺんまでまっすぐ通る。枝はくねらず、斜め上へまっすぐ立つ。下ほど長く、上へいくほど短い円錐形（枝張りは樹高の半分ほど）
+function ityoSketch(seed) {
+  const B = boneMaker(seed, 0.23), { j, V, dir, grow, fill, shell } = B
+  const trunk = B.trunk([[0.001, 0.12, 0], [-0.001, 0.25, 0.002], [0.002, 0.4, 0], [0.004, 0.55, -0.003], [0, 0.7, -0.002], [0.002, 0.85, 0.002], [0.003, 0.99, 0]])
+  const shape = (y) => 0.27 * (y > 0.42 ? Math.pow(Math.max(0, 1 - ((y - 0.42) / 0.61) ** 1.25), 0.85) : Math.sqrt(Math.max(0.3, 1 - ((0.42 - y) / 0.23) ** 2)))
+  const rise = (p, v) => V.unit(V.add(V.add(flat(p), v, 0.9), [0, 1, 0], 1.25))
+  const mains = []
+  for (let k = 0; k < 30; k++) { // 芯のまわりを、らせんに上っていく
+    const u = k / 29, t = 0.17 + 0.71 * Math.pow(u, 0.95) + j(0.008), az = 0.5 + k * 2.39996 + j(0.2), y = Math.min(0.99, t + 0.29 - 0.18 * u + j(0.015)), r = shape(y) * (0.98 + j(0.05))
+    mains.push(grow(trunk, t, dir(az, 0.82 - 0.25 * u), [r * Math.cos(az), y, r * Math.sin(az)], dir(az, 0.5 - 0.2 * u), { wave: 0.014, bow: 0.33, stout: 1.1, shoots: 4, reach: 0.6, n: 9 }))
+  }
+  const seconds = fill(shell(50, 0.27, 0.95, shape, 0.82, 1.4), mains, { from: 0.18, spread: [0.4, 0.95], finish: rise, gap: 0.05, far: 0.85, sag: 0, wave: 0.014, shoots: 3, reach: 0.9, n: 6 })
+  fill(shell(108, 0.22, 0.97, shape, 1.02, 0.2), [...mains, ...seconds], { from: 0.24, spread: [0.35, 0.95], finish: rise, gap: 0.035, far: 0.95, sag: 0, wave: 0.014, shoots: 3, reach: 1, n: 5 })
+  return B.finish(12, 2.3)
+}
+
 // 練習する木。木を増やすときは、ここに1つ足し、nobi.js に伸び方と説明を足す。
 // form は骨組みの版。形を変えて枝の番号がずれたら1つ上げる（端末に残した切り口が、別の枝に付かないように）。
 // thin は何本に1本を間引くか（0は間引かない）、far は全体を見たときに見せる枝の細かさ（大きいほど太い枝だけ）、leaf は最初から葉を付けるか、wide は葉の分だけ画面の幅にとる余裕
 const SMOOTH = { resolution: 256, curveRes: 0.6, ringRes: 0.6, seed: 7 }
 const TREES = [
   { id: 'keyaki', form: 3, name: 'ケヤキ', note: '落葉樹・約12m。ほうき状に開く', recipe: KEYAKI, sketch: () => keyakiSketch(12), thin: { core: 3, sub: 3, shoot: 4 }, far: 1.05 },
+  { id: 'sakura', form: 4, name: 'サクラ', note: 'ソメイヨシノ・約9m。低く分かれ、横に広く張る', recipe: { ...SMOOTH, species: 'Cherry Bloom', shape: 'oval', height: 9, radius: 0.27, density: 0.6, leaf: '#4f7f38', tips: '#86a856' }, sketch: () => sakuraSketch(4), thin: { core: 0, sub: 0, shoot: 0 }, far: 0.9, wide: 1.13 },
+  { id: 'ityo', form: 4, name: 'イチョウ', note: '落葉樹・約12m。芯が通り、円錐形に立つ', recipe: { ...SMOOTH, species: 'Ginkgo', height: 12, radius: 0.23, density: 0.7, leaf: '#6f9a3e', tips: '#a5bf5a' }, sketch: () => ityoSketch(4), thin: { core: 0, sub: 0, shoot: 0 }, far: 1.05, wide: 1.13 },
   { id: 'momiji', form: 4, name: 'モミジ', note: '落葉樹・約6m。低い所で分かれ、傘のように開く', recipe: { ...SMOOTH, species: 'Japanese Maple', height: 6, radius: 0.17, droop: 0.3, density: 0.6, leaf: '#6a9a3c', tips: '#9dbf58' }, sketch: () => momijiSketch(4), thin: { core: 0, sub: 0, shoot: 0 }, far: 0.95, wide: 1.13 },
   { id: 'kashi', form: 4, name: 'シラカシ', note: '常緑樹・約10m。幹が通り、丸みのある卵形', recipe: { ...SMOOTH, species: 'Japanese Evergreen Oak', height: 10, radius: 0.24, density: 0.85 }, sketch: () => kashiSketch(4), thin: { core: 0, sub: 0, shoot: 0 }, far: 1.05, wide: 1.13 },
   { id: 'matsu', form: 4, name: 'クロマツ', note: '常緑樹・約7m。幹が曲がり、棚が段々になる', recipe: { ...SMOOTH, species: 'Japanese Black Pine', height: 7, radius: 0.23, droop: 0 }, sketch: () => matsuSketch(4), thin: { core: 0, sub: 0, shoot: 0 }, far: 0.85, wide: 1.13, leaf: true },
