@@ -35,7 +35,7 @@ const CODE_MIN = { qr: 10, temp: 60 * 24 };
 
 const SHEETS = {
   staff:    ['id', 'name', 'disp', 'freeeNo', 'setting', 'pay', 'role', 'punch', 'join', 'active', 'birth'],   // birth：生年月日（親方・事務担当と本人だけに見せる）
-  days:     ['key', 'staffId', 'date', 'kind', 'half', 'pay', 'leaveBy', 'in', 'out', 'brk', 'site', 'src', 'by', 'lag', 'bio', 'gps', 'lat', 'lng', 'acc', 'checked', 'updatedAt', 'dist', 'away', 'direct', 'outSite', 'outDist', 'outFar'],
+  days:     ['key', 'staffId', 'date', 'kind', 'half', 'pay', 'leaveBy', 'in', 'out', 'brk', 'site', 'src', 'by', 'lag', 'bio', 'gps', 'lat', 'lng', 'acc', 'checked', 'updatedAt', 'dist', 'away', 'direct', 'outSite', 'outDist', 'outFar', 'early'],   // early：始業30分前より前の出勤の答え（1=早出 0=早出ではない ?=まだ聞けていない）
   punches:  ['receivedAt', 'staffId', 'type', 'pressedAt', 'date', 'time', 'lat', 'lng', 'acc', 'site', 'clientId', 'bio', 'device'],
   history:  ['at', 'by', 'staffId', 'date', 'field', 'before', 'after', 'reason'],
   calendar: ['date', 'off'],
@@ -212,7 +212,8 @@ const API = {
     const pt = dataTable_('punches');
     const clientId = String(b.clientId || '');
     if (clientId && pt.rows.slice(-400).some(r => r.clientId === clientId)) {
-      return { day: dayPublic_(findDay_(me.id, fmt_(pressed, 'yyyy-MM-dd')) || {}), duplicate: true };
+      const dd = fmt_(pressed, 'yyyy-MM-dd'), dup = dayPublic_(findDay_(me.id, dd) || {}); if (dup.staffId) attachTrace_([dup], dd, dd);
+      return { day: dup, duplicate: true };
     }
     const time = fmt_(pressed, 'HH:mm');
     let date = fmt_(pressed, 'yyyy-MM-dd');
@@ -223,7 +224,8 @@ const API = {
         const yday = addDays_(date, -1), y = findDay_(me.id, yday);
         // 夜勤：昨日の出勤から24時間以内なら昨日の分の退勤。昨日に「出勤より前の時刻の退勤」が先に入っている（前の夜勤の退勤が紛れた）ときも、こちらで上書きする
         const yCross = y && y.in && y.out && String(y.out) < String(y.in);
-        if (y && y.in && (!y.out || yCross) && minutesBetween_(yday, y.in, date, time) <= 24 * 60) { date = yday; crossFix = !!yCross; }
+        const yp = y && y.in ? punchTrace_(me.id, yday, pt).in : '', yIn = y && y.in ? (yp && yp < y.in ? yp : y.in) : '';   // 始業にそろえた日は、打刻した時刻から数える
+        if (y && y.in && (!y.out || yCross) && minutesBetween_(yday, yIn, date, time) <= 24 * 60) { date = yday; crossFix = !!yCross; }
       }
     }
     if (isClosedDate_(date)) throw err_(periodLabel_(date) + 'は締め済みです。担当に連絡してください', 'closed');
@@ -231,14 +233,19 @@ const API = {
     // もう押してある出勤・退勤は、打刻で上書きしない（直すときは理由を入れて「時刻を入力・修正する」から）
     const cur = findDay_(me.id, date) || {};
     const already = (type === 'in' && cur.in) ? '出勤' : (type === 'out' && cur.out && !crossFix) ? '退勤' : '';
+    // 始業にそろえた出勤（7:30）より前の退勤は、日付をまたぐ勤務に見えてしまうので記録しない
+    const beforeStart = type === 'out' && !already && date === fmt_(pressed, 'yyyy-MM-dd') && cur.in && cur.in === startT_() && time < cur.in;
+    const sr = type === 'in' ? startRule_(time, b.early) : null;
     const inPos = type === 'out' ? punchTrace_(me.id, date, pt).inPos : null;
-    const note = [b.via === 'beacon' ? 'beacon' : '', b.bg ? '画面を離れて送信' : '', Number(b.tries) > 1 ? b.tries + '回目' : '', b.lastErr ? '前回:' + String(b.lastErr).slice(0, 40) : '', already ? '反映せず（' + already + 'はもう ' + (type === 'in' ? cur.in : cur.out) + ' で記録あり）' : ''].filter(Boolean).join(' / ');
+    const note = [b.via === 'beacon' ? 'beacon' : '', b.bg ? '画面を離れて送信' : '', Number(b.tries) > 1 ? b.tries + '回目' : '', b.lastErr ? '前回:' + String(b.lastErr).slice(0, 40) : '', already ? '反映せず（' + already + 'はもう ' + (type === 'in' ? cur.in : cur.out) + ' で記録あり）' : '', beforeStart ? '反映せず（始業前の退勤）' : '',
+      sr && sr.early ? { '1': '早出', '0': '早出ではない', '?': '早出か未確認' }[sr.early] : ''].filter(Boolean).join(' / ');
     pt.append({
       receivedAt: iso_(now), staffId: me.id, type, pressedAt: iso_(pressed), date, time,
       lat: b.lat || '', lng: b.lng || '', acc: b.acc || '', site: b.site || '', clientId, bio: b.bio || '', device: String(b.device || '').slice(0, 80), note,
     });
     // もう押してある出勤・退勤は、打刻で上書きしない（直すときは理由を入れて「時刻を入力・修正する」から）。押した記録だけは残す
     if (already) throw err_('今日の' + already + 'はもう ' + (type === 'in' ? cur.in : cur.out) + ' で記録されています。直すときは「時刻を入力・修正する」から理由を入れてください', 'invalid');
+    if (beforeStart) throw err_('始業（' + cur.in + '）より前なので、退勤は記録していません。仕事が中止になったときは担当に伝えてください', 'invalid');
     const old = findDay_(me.id, date) || {};
     const upd = {
       staffId: me.id, date, kind: old.kind || b.kind || '出勤', half: old.half || '', pay: old.pay || '',
@@ -250,7 +257,7 @@ const API = {
     };
     if (type === 'in') {
       if (old.in && old.in !== time) addHistory_(me.disp, me.id, date, '出勤（打ち直し）', old.in, time, 'スマホ打刻');
-      upd.in = time;
+      upd.in = sr.in; upd.early = sr.early;   // 始業より前は始業から（早出のときは打刻した時刻から）。打刻した時刻は punches に残る
       upd.site = b.site || old.site || '';   // 出勤の現場
       const ofc = officeCheck_(b.lat, b.lng, b.acc);
       upd.dist = ofc.dist; upd.away = ofc.away ? '1' : ''; upd.direct = b.direct ? '1' : '';
@@ -296,22 +303,26 @@ const API = {
     const old = findDay_(st.id, date) || {};
     if (date === today_()) {
       const nowT = fmt_(new Date(), 'HH:mm');
-      if (inT && inT > nowT) throw err_('まだ来ていない時刻（出勤 ' + inT + '）は入れられません');
+      if (inT && inT > nowT && inT !== String(old.in || '')) throw err_('まだ来ていない時刻（出勤 ' + inT + '）は入れられません');
       if (outT && outT > nowT && !(inT && outT < inT)) throw err_('まだ来ていない時刻（退勤 ' + outT + '）は入れられません');
     }
     // 打刻より長くする修正（出勤を早く・退勤を遅く）も、理由があれば入れられる。そのかわり集計に赤い特記（確認が必要）で出る
-
-    const nv = { kind, in: inT, out: outT, brk: String(brk), site: String(b.site || '') };
+    // 始業より前の出勤は始業から。早出のときだけ入れた時刻から（時刻を変えていない、前からの記録はそのまま）
+    let inV = inT, early = String(old.early || '');
+    if (!inT || inT >= startT_()) { if (inT !== String(old.in || '')) early = ''; }
+    else if (b.early === '1' || b.early === '0' || inT !== String(old.in || '')) { const sr = startRule_(inT, b.early); inV = sr.in; early = sr.early; }
+    const nv = { kind, in: inV, out: outT, brk: String(brk), site: String(b.site || '') };
     const labels = { kind: '区分', in: '出勤', out: '退勤', brk: '休憩（分）', site: '現場' };
     if (b.outSite !== undefined) { const os = String(b.outSite || '').trim(); nv.outSite = os === nv.site ? '' : os; labels.outSite = '退勤の現場'; }
     const oldVal = f => f === 'kind' ? (old.kind || '出勤') : f === 'brk' ? String(old.brk === '' || old.brk === undefined ? settings_().break : old.brk) : String(old[f] || '');
     const changes = Object.keys(labels).filter(f => oldVal(f) !== String(nv[f]));
-    if (!changes.length) throw err_('変わったところがありません');
+    if (!changes.length && early === String(old.early || '')) throw err_('変わったところがありません');
     const why = memo ? reason + '（' + memo + '）' : reason;
+    if ((early === '1') !== (String(old.early || '') === '1') && !changes.includes('in')) addHistory_(me.disp, st.id, date, '早出', old.early === '1' ? '早出' : '（なし）', early === '1' ? '早出' : '（なし）', why);
     changes.forEach(f => addHistory_(me.disp, st.id, date, labels[f], oldVal(f) || '（なし）', String(nv[f]) || '（なし）', why));
     const hadPunch = old.src === '打刻' && (old.in || old.out);
     const src = me.id !== st.id ? '代理' : (hadPunch ? '修正' : (old.src === '代理' || old.src === '修正' ? '修正' : 'あとから'));
-    const upd = Object.assign({}, old, nv, { staffId: st.id, date, src, by: me.disp, checked: 'FALSE' });
+    const upd = Object.assign({}, old, nv, { early, staffId: st.id, date, src, by: me.disp, checked: 'FALSE' });
     if (kind !== '休み') { upd.half = ''; upd.pay = ''; upd.leaveBy = ''; }
     else if (!old.leaveBy) upd.leaveBy = me.disp;
     const saved = saveDay_(upd);
@@ -319,6 +330,32 @@ const API = {
     if (old.kind === '休み' || kind === '休み') { try { syncRestEvents_(st, date); } catch (x) { calWarning = '出勤調整カレンダーを直せませんでした：' + x.message; } }
     const pub = dayPublic_(saved); attachTrace_([pub], date, date);
     return { day: pub, calWarning };
+  }),
+
+  /** 早出かどうかの答え・直し（打刻した時刻はそのまま、勤務の開始だけを変える）
+      本人：まだ答えていない日と、当日の押しまちがい。担当：いつでも（締め済みを除く） */
+  early: b => withLock_(() => {
+    const me = auth_(b);
+    const st = staffById_(b.staffId || me.id);
+    if (!st) throw err_('人が見つかりません');
+    const admin = isAdminRole_(me.role);
+    if (!admin && st.id !== me.id) throw err_('自分の分だけ答えられます');
+    const date = normDate_(b.date);
+    if (!date) throw err_('日付がありません');
+    if (isClosedDate_(date)) throw err_(periodLabel_(date) + 'は締め済みです。締めを解除してから直してください', 'closed');
+    const d = findDay_(st.id, date) || {}, start = startT_(), pIn = punchTrace_(st.id, date).in;
+    if (!pIn || pIn >= start) throw err_('始業より前の打刻がありません');
+    if (d.in !== start && d.in !== pIn) throw err_('時刻がもう直されています。「時刻を入力・修正する」から直してください');
+    if (!admin) {
+      if (pIn >= earlyLine_(start)) throw err_(earlyLine_(start) + 'より前の打刻ではありません');
+      if (d.early !== '?' && date !== today_()) throw err_('答えを変えられるのは当日だけです。担当に伝えてください');
+    }
+    const want = b.early === '1' ? '1' : '0', inV = want === '1' ? pIn : start;
+    if (d.in !== inV) addHistory_(me.disp, st.id, date, '出勤', d.in, inV, want === '1' ? '早出' : '早出ではない（始業から）');
+    else if (String(d.early || '') !== want) addHistory_(me.disp, st.id, date, '早出', d.early === '1' ? '早出' : d.early === '0' ? '早出ではない' : '（未確認）', want === '1' ? '早出' : '早出ではない', '早出の答え');
+    const saved = saveDay_(Object.assign({}, d, { in: inV, early: want, checked: admin ? d.checked : 'FALSE' }));
+    const pub = dayPublic_(saved); attachTrace_([pub], date, date);
+    return { day: pub };
   }),
 
   /** 休みの登録・取り消し（mode: all / am / pm / cancel） */
@@ -667,6 +704,18 @@ function saveDay_(v) {
   return t.rows.find(x => x.key === key);
 }
 function hasContent_(r) { return !!(r.kind || r.in || r.out || String(r.checked).toUpperCase() === 'TRUE'); }
+/** 出勤の時刻の決まり：始業（7:30）より前に押しても、勤務は始業から。
+    始業の30分前（7:00）より前のときは早出かどうかを聞き、早出なら打刻した時刻から。始業より後は打刻した時刻のまま（遅刻） */
+const EARLY_MIN = 30;
+function startT_() { return normTime_(settings_().start) || DEFAULT_SETTINGS.start; }
+function earlyLine_(start) { const m = Math.max(0, toMinTc_(start) - EARLY_MIN); return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2); }
+function startRule_(time, early) {
+  const start = startT_();
+  if (!start || time >= start) return { in: time, early: '' };
+  if (String(early) === '1') return { in: time, early: '1' };
+  if (time >= earlyLine_(start)) return { in: start, early: '' };
+  return { in: start, early: String(early) === '0' ? '0' : '?' };
+}
 /** その日の打刻ボタンの時刻（最後に押した時刻）と、出勤を押した場所 */
 function punchTrace_(staffId, date, pt) {
   const out = { in: '', out: '', inPos: null };

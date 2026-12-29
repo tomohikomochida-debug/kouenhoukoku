@@ -387,7 +387,7 @@ function openShift(id){
   const td = today(), d = getDay(id, td);
   if (d && d.in && (!d.out || crossed(d))) return { date: td, d };   // 今日の分に「出勤より前の退勤」があるのは、前の夜勤の退勤が紛れたもの
   const y = addDays(td, -1), yd = getDay(id, y);
-  if (!(d && d.in) && yd && yd.in && !yd.out && minsSince(y, yd.in) <= SHIFT_MAX) return { date: y, d: yd };
+  if (!(d && d.in) && yd && yd.in && !yd.out && minsSince(y, yd.pIn && yd.pIn < yd.in ? yd.pIn : yd.in) <= SHIFT_MAX) return { date: y, d: yd };
   return null;
 }
 const isOpenShiftDay = (id, s) => { const o = openShift(id); return !!(o && o.date === s); };
@@ -497,6 +497,8 @@ function flags(id, s, d){
   if ((Number(d.lag)||0) >= 10) f.push({t:`送信遅れ ${d.lag}分`, lv:'warn'});
   if (d.in && d.src==='打刻' && !d.gps) f.push({t:'位置なし', lv:'warn'});
   if (d.bio==='unverified') f.push({t:'本人確認なし', lv:'warn'});
+  if (d.in && d.early==='?') f.push({t:`早出か未確認（打刻 ${d.pIn || ''}）`, lv:'danger', must:true});
+  if (d.in && d.early==='1') f.push({t:`早出（${jt(d.in)}から）`, lv:'info'});
   const later = (a, b) => toMin(a) > toMin(b);
   if (d.pOut && d.out && d.out !== d.pOut && !crossed(d) && !(d.pOut < d.in) && later(d.out, d.pOut)) f.push({t:`退勤を打刻より遅く直した（打刻 ${d.pOut} → ${d.out}）`, lv:'danger', must:true});
   if (d.pIn && d.in && d.in !== d.pIn && later(d.pIn, d.in)) f.push({t:`出勤を打刻より早く直した（打刻 ${d.pIn} → ${d.in}）`, lv:'danger', must:true});
@@ -655,6 +657,7 @@ function releaseWaiting(){
   S.queue.forEach(x => { if (x.waiting){ delete x.waiting; x.bg = true; ch = true; } });
   if (S.awayAsk && S.awayAsk.resolve){ const r = S.awayAsk.resolve; S.awayAsk = null; r({ act:'bg' }); }
   if (S.farAsk && S.farAsk.resolve){ const r = S.farAsk.resolve; S.farAsk = null; r({ act:'bg' }); }
+  if (S.earlyAsk && S.earlyAsk.resolve){ const r = S.earlyAsk.resolve; S.earlyAsk = null; r({ act:'bg' }); }
   if (ch) queueSave();
 }
 function putDay(x){ if (!x || !x.staffId) return; S.days[K(x.staffId, x.date)] = x; }
@@ -698,6 +701,39 @@ async function confirmMe(){
 }
 
 /* ===================== 打刻 ===================== */
+/** 出勤の時刻の決まり（サーバーの startRule_ と同じ）：始業より前は始業から。始業の30分前より前は早出かを聞き、早出なら打刻した時刻から。始業より後は打刻した時刻 */
+const EARLY_MIN = 30;
+const startT = () => S.settings.start || '07:30';
+const hmOf = m => pad(Math.floor(m/60)) + ':' + pad(m%60);
+const earlyLine = () => hmOf(Math.max(0, toMin(startT()) - EARLY_MIN));
+const jt = t => String(t || '').replace(/^0/, '');   // 画面の文では 07:30 → 7:30
+function startRule(time, early){
+  const st = startT();
+  if (time >= st) return { in: time, early: '' };
+  if (early === '1') return { in: time, early: '1' };
+  if (time >= earlyLine()) return { in: st, early: '' };
+  return { in: st, early: early === '0' ? '0' : '?' };
+}
+/** 始業より前の打刻を、自動で始業からにした日（だれかが直した日は除く） */
+const autoStart = d => !!(d && d.pIn && d.in && !d.inEnt && d.pIn < d.in && d.in === startT());
+/** 早出かどうかを、あとから答える・直すボタンを出してよい日か */
+function canEarly(id, s, d){
+  if (!d || !d.pIn || d.pIn >= startT() || (d.in !== startT() && d.in !== d.pIn) || !canEdit(id) || isClosed(s)) return false;
+  if (isAdmin()) return true;
+  return d.pIn < earlyLine() && (d.early === '?' || s === today());
+}
+function earlySheet(){
+  const a = S.earlyAsk;
+  return `<div class="sheet"><div class="box" role="dialog" aria-label="早出ですか">
+    <h3>早出ですか？</h3>
+    <div class="small">いま <b>${esc(jt(a.time))}</b> です。始業は <b>${esc(jt(startT()))}</b> です。</div>
+    <div class="leavebtns one" style="margin-top:10px">
+      <button class="lbtn go" data-act="earlyAns" data-arg="1">早出です<small>${esc(jt(a.time))} から記録（夜勤もこちら）</small></button>
+      <button class="lbtn" data-act="earlyAns" data-arg="0">早出ではない<small>${esc(jt(startT()))} から記録</small></button>
+      <button class="lbtn ab" data-act="earlyAns" data-arg="cancel">取り消す<small>記録しない</small></button>
+    </div>
+  </div></div>`;
+}
 /** 退勤を押した場所が、今日出勤した場所（この端末で押したとき）からも事務所からも離れていて、終業から30分以上たっているとき、その距離（m） */
 function outFarCheck(pos, date){
   if (!pos || (Number(pos.acc) || 0) > 1000) return 0;
@@ -764,10 +800,24 @@ async function doPunch0(type){
   const k = K(S.me.id, t.date), prevDay = S.days[k], old = prevDay || { staffId:S.me.id, date:t.date, kind, brk:S.settings.break };
   S.punching = null;   // ここまでで端末に残った。このあとの連打は「もう記録されています」の画面が受ける
   const sitePatch = type==='in' || !old.site ? { site: site || old.site } : { outSite: site && site !== old.site ? site : (old.outSite || '') };
-  S.days[k] = Object.assign({}, old, type==='in' ? { in:t.time } : { out:t.time }, sitePatch, { src: old.src || '打刻', pending:true });
-  render();
+  S.days[k] = Object.assign({}, old, type==='in' ? Object.assign({ pIn:t.time }, startRule(t.time)) : { out:t.time }, sitePatch, { src: old.src || '打刻', pending:true });
   item.waiting = true;
-  let pos = await getPos();
+  render();
+  const posP = getPos();   // 位置は押した時点で取り始める
+  // 始業の30分前より前の出勤は、早出かどうかを聞く
+  if (type === 'in' && startRule(t.time).early === '?'){
+    $('#toast').className = 'toast';
+    const ans = await new Promise(resolve => { S.earlyAsk = { time: t.time, resolve }; render(); });
+    S.earlyAsk = null;
+    if (ans.act === 'cancel'){
+      queueDrop(item);
+      if (prevDay) S.days[k] = prevDay; else delete S.days[k];
+      render(); toast('出勤の記録を取り消しました'); return;
+    }
+    if (ans.act !== 'bg'){ item.early = ans.act; if (S.days[k]) Object.assign(S.days[k], startRule(t.time, ans.act)); queueTouch(item); }   // 答える前に画面を離れたときは、答えなしで送る（あとで聞く）
+    render();
+  }
+  let pos = await posP;
   if (pos){ Object.assign(item, { lat: pos.lat, lng: pos.lng, acc: pos.acc }); queueTouch(item); }   // 確認の画面の前に位置を付けておく（画面を離れて送られても位置が残る）
   // 朝の出勤は事務所で押す。離れていたら、直行か、事務所に着いてから押すかを聞く
   if (type === 'in' && directPre){ item.direct = true; S.direct = false; }
@@ -830,7 +880,8 @@ async function flushQueue(fromPunch){
     try {
       const r = await api('punch', it, 30000, true);
       putDay(r.day); sentLogAdd(it, r); drop(); sent++;
-      if (fromPunch) toast(`${it.type==='in'?'出勤':'退勤'} ${jstParts(new Date(it.pressedAt)).time} を記録しました`);
+      const pt = jstParts(new Date(it.pressedAt)).time;
+      if (fromPunch) toast(it.type === 'in' && r.day && r.day.in && r.day.in !== pt ? `出勤を記録しました（打刻 ${pt}・${jt(r.day.in)}開始）` : `${it.type==='in'?'出勤':'退勤'} ${pt} を記録しました`);
     } catch(e){
       if (e.code === 'closed' || e.code === 'invalid'){ drop(); toast(e.message, true); setTimeout(() => loadData(true), 300); continue; }
       it.lastErr = e.network ? '電波なし' : String(e.code || e.message || '').slice(0, 40); queueTouch(it);
@@ -860,7 +911,7 @@ function render(){
   document.body.classList.toggle('syncing', !!(S.busy && S.loaded));
   main.innerHTML = (S.busy && !S.loaded) ? '<div class="loading">読み込み中…</div>' : view();
   if (S.scrollMonth){ const el = document.getElementById('am-' + S.scrollMonth); S.scrollMonth = null; if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block:'start' }), 0); }
-  layer.innerHTML = (S.edit ? editSheet() : '') + (S.day ? daySheet() : '') + (S.menu ? menuSheet() : '') + (S.code ? codeSheet() : '') + (S.pinAsk ? pinAskSheet() : '') + (S.bioOffer ? bioOfferSheet() : '') + (S.awayAsk ? awaySheet() : '') + (S.farAsk ? farSheet() : '');
+  layer.innerHTML = (S.edit ? editSheet() : '') + (S.day ? daySheet() : '') + (S.menu ? menuSheet() : '') + (S.code ? codeSheet() : '') + (S.pinAsk ? pinAskSheet() : '') + (S.bioOffer ? bioOfferSheet() : '') + (S.awayAsk ? awaySheet() : '') + (S.farAsk ? farSheet() : '') + (S.earlyAsk ? earlySheet() : '');
   if (RUNNING.size) markBusy();
 }
 function tabList(){
@@ -967,16 +1018,18 @@ function punchView(){
   // 現場名は前の日のものを入れない（毎朝空欄。出勤後は今日の現場を退勤の欄に出す）
   const qm = S.queue.filter(x => !x.staffId || x.staffId === S.me.id);
   const qBanner = qm.length ? `<div class="banner danger"><span class="grow"><b>まだ会社に届いていない打刻が ${qm.length}件あります。</b>（${qm.slice(0,3).map(x => `${dlabel(jstParts(new Date(x.pressedAt)).date)} ${x.type==='in'?'出勤':'退勤'} ${jstParts(new Date(x.pressedAt)).time}`).join('、')}）スマホに残してあるので消えません。電波のよい所でアプリを開くと自動で送ります。${qm[0].lastErr ? `<span class="small muted">（${esc(qm[0].lastErr)}・${qm[0].tries || 0}回）</span>` : ''}</span><button class="btn primary" data-act="flush">今送る</button></div>` : '';
+  const askLater = !night && d.in && d.early === '?' && !qOf('in', d) && canEarly(S.me.id, td, d);
   const sl = (lsGet('tc_sentlog', []) || []).filter(x => x.staffId === S.me.id).slice(0, 2);
   return `
   ${qBanner}
   ${missing ? `<div class="banner danger"><span class="grow"><b>${dlabel(prev)}の退勤が未入力です。</b>あとから入力してください。</span><button class="btn" data-act="edit" data-arg="${S.me.id}|${prev}">入力する</button></div>` : ''}
+  ${askLater ? `<div class="banner danger"><span class="grow"><b>今朝は早出ですか？</b>（打刻 ${jt(d.pIn)}）</span><button class="btn primary" data-act="early" data-arg="${S.me.id}|${td}|1">早出です</button><button class="btn" data-act="early" data-arg="${S.me.id}|${td}|0">早出ではない</button></div>` : ''}
   ${night ? `<div class="banner ok"><span class="grow"><b>夜勤中</b>　${dlabel(os.date)} ${esc(os.d.in)}から。退勤を押すと、${dlabel(os.date)}の勤務の退勤（翌${nowHM()}）として記録します。</span></div>` : ''}
   ${isRest(d) && !d.half ? `<div class="banner ok"><span class="grow">今日は<b>休み</b>で登録されています。出勤したときは、そのまま出勤を押してください。</span></div>` : ''}
   <section class="panel">
     <div class="clock"><div class="date">${dlabel(td)}</div><div class="time num" id="clock">${nowHM()}</div></div>
     <div class="status">
-      ${d.in ? `<span class="pill ${qOf('in', d) ? 'warn' : 'ok'}">出勤 ${d.in}${qOf('in', d) ? '　送信待ち' : '　✓'}</span>` : `<span class="pill">未出勤</span>`}
+      ${d.in ? `<span class="pill ${qOf('in', d) ? 'warn' : 'ok'}">${d.early === '1' ? '早出' : '出勤'} ${d.in}${d.pIn && d.pIn < d.in ? `（打刻 ${d.pIn}）` : ''}${qOf('in', d) ? '　送信待ち' : '　✓'}</span>` : `<span class="pill">未出勤</span>`}
       ${d.out ? `<span class="pill ${qOf('out', d) ? 'warn' : 'ok'}">退勤 ${outText(d)}${qOf('out', d) ? '　送信待ち' : '　✓'}</span>` : ''}
     </div>
     ${sl.length ? `<div class="small muted" style="text-align:center">会社に届いた打刻：${sl.map(x => `${x.type==='in'?'出勤':'退勤'} ${esc(x.time)}（${esc(x.at)}に届きました）`).join('　')}</div>` : ''}
@@ -990,6 +1043,7 @@ function punchView(){
       <label class="f">${d.in && !d.out ? '退勤する現場<span class="muted small">（出勤と違う現場で終わるときは直す）</span>' : S.direct ? '直行する現場<span class="muted small">（必須）</span>' : '現場'}<input id="site" list="siteList" value="${esc(d.in && !d.out ? (d.outSite || d.site || '') : (d.site || ''))}" placeholder="現場名（なくてもOK）"><datalist id="siteList">${S.sites.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
       <label class="f">今日の区分<select id="kind">${['出勤','休日出勤','雨天中止（半日）'].map(k => `<option ${d.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
     </div>
+    <div class="small muted">${jt(startT())}より前に押したときは、${jt(startT())}開始で記録します。${jt(earlyLine())}より前は早出かどうかを聞きます。</div>
     <div class="small muted">押した場所と時刻を記録します。休憩は標準の${esc(S.settings.break)}分を自動で引きます。${bioInfo() ? '押すと顔認証・指紋認証が出ます。' : ''}</div>
     ${!navigator.onLine || q ? `<div class="banner warn"><span class="grow">電波がないときは端末に保存して、つながったら自動で送ります（押した時刻のまま記録されます）。</span>${q && navigator.onLine ? '<button class="btn" data-act="flush">今すぐ送る</button>' : ''}</div>` : ''}
   </section>`;
@@ -1085,7 +1139,7 @@ function listView(id, admin){
     else txt = off ? (type==='法定休日' ? '休日' : '所定休日') : (s===td ? 'まだ打刻なし' : '—');
     const cls = wd(s)===0 ? 'sun' : wd(s)===6 ? 'sat' : '';
     const tr = [];
-    if (d && d.in && d.in !== (d.pIn || '')) tr.push(d.pIn ? `出勤 打刻${d.pIn}→${d.in}` : `出勤${d.in}は入力`);
+    if (d && d.in && d.in !== (d.pIn || '') && !autoStart(d)) tr.push(d.pIn ? `出勤 打刻${d.pIn}→${d.in}` : `出勤${d.in}は入力`);
     if (d && d.out && d.out !== (d.pOut || '')) tr.push(d.pOut ? `退勤 打刻${d.pOut}→${d.out}` : `退勤${d.out}は入力${d.outEnt ? '（' + d.outEnt.split('　')[0] + '）' : ''}`);
     const chips = [kind ? `<span class="pill">${esc(kind)}</span>` : '', d && d.in && siteText(d) ? `<span class="pill">${esc(siteText(d))}</span>` : '',
       ...tr.map(x => `<span class="pill info">${esc(x)}</span>`),
@@ -1497,6 +1551,7 @@ function settingsView(){
     </div>
     <div class="small muted">使い始めた日より前は、打刻がなくても「記録なし」にしません（紙のタイムカードの分）。</div>
     <div class="small muted">所定労働時間：${hm(Math.max(0, (toMin(se.end||'0:00')||0) - (toMin(se.start||'0:00')||0) - (Number(se.break)||0)))}。遅刻早退と、年間休日カレンダーの時間に使います。</div>
+    <div class="small muted">出勤の時刻：始業より前の打刻は、始業からの勤務にします。始業の30分前（${hmOf(Math.max(0, (toMin(se.start)||0) - EARLY_MIN))}）より前のときは早出かどうかを本人に聞き、早出なら打刻した時刻から数えます。始業を過ぎた打刻は、その時刻のまま（遅刻）です。打刻した時刻は消さずに残ります。</div>
     ${boss ? '<div class="row"><span class="grow"></span><button class="btn primary" data-act="setSave">勤務時間を保存する</button></div>' : ''}
   </section>
   ${officePanel()}`;
@@ -1522,15 +1577,15 @@ function officePanel(){
 /** 打刻した時刻と、あとから入れた時刻（いつ・だれが・理由）を並べて見せる */
 function traceHTML(d){
   if (!d || !(d.in || d.out || d.pIn || d.pOut)) return '';
-  const row = (lab, rec, p, ent) => {
+  const row = (lab, rec, p, ent, why) => {
     const pTxt = p ? `打刻 <b>${esc(p)}</b>` : '<span class="muted">打刻なし</span>';
     const same = p && rec === p && !ent;
     const recTxt = rec ? `記録 <b>${esc(rec)}</b>` : '<span class="muted">記録なし</span>';
-    const entTxt = ent ? `<div class="small muted">${p && rec !== p ? '直した' : '入力した'}のは ${esc(ent)}</div>` : '';
+    const entTxt = ent ? `<div class="small muted">${p && rec !== p ? '直した' : '入力した'}のは ${esc(ent)}</div>` : why ? `<div class="small muted">${esc(why)}</div>` : '';
     return `<div class="trow"><span class="tl">${lab}</span><span>${pTxt}${same ? '' : '　→　' + recTxt}${entTxt}</span></div>`;
   };
   return `<div class="nipbox trace"><div class="small"><b>打刻した時刻と記録</b></div>
-    ${row('出勤', d.in || '', d.pIn || '', d.inEnt || '')}${row('退勤', d.out ? outText(d) : '', d.pOut || '', d.outEnt || '')}</div>`;
+    ${row('出勤', d.in || '', d.pIn || '', d.inEnt || '', d.early === '1' ? '早出' : d.early === '?' ? '早出かどうか、まだ答えていません' : autoStart(d) ? `${jt(startT())}より前の打刻なので、${jt(startT())}開始` : '')}${row('退勤', d.out ? outText(d) : '', d.pOut || '', d.outEnt || '')}</div>`;
 }
 function daySheet(){
   const [id, s] = S.day.split('|');
@@ -1562,6 +1617,7 @@ function daySheet(){
     <h3>${S.me.id !== id ? esc(st.name) + '　' : ''}${dlabel(s)}</h3>
     <div class="small">いまの記録：<b>${esc(now)}</b></div>
     ${traceHTML(d)}
+    ${canEarly(id, s, d) ? `<div class="row"><span class="small grow">早出のとき（${jt(d.pIn)}から数える）</span><nav class="seg" aria-label="早出"><button data-act="early" data-arg="${esc(id)}|${s}|0" aria-current="${d.early !== '?' && d.in === startT()}">${jt(startT())}開始</button><button data-act="early" data-arg="${esc(id)}|${s}|1" aria-current="${d.early === '1'}">早出</button></nav></div>` : ''}
     ${cr && !rest ? `<div class="banner warn small"><span class="grow">出勤調整カレンダーに「${esc(cr.title)}」の予定があります。</span></div>` : ''}
     ${isOff(s) && !rest ? '<div class="small muted">会社の休みの日です。</div>' : `
     <div class="small muted">休み${s > td ? '（休みたい日）' : ''}</div>
@@ -1595,8 +1651,8 @@ function timePickHTML(d0, d){
   </div>`;
 }
 function captureEdit(){ const [id, s] = S.edit.key.split('|'); const v = k => ($('#'+k) || {}).value || '';
-  S.edit.form = { staffId:id, date:s, kind:v('e-kind'), in:v('e-in'), out:v('e-out'), brk:v('e-brk'), site:v('e-site'), outSite:v('e-outSite'), reason:v('e-reason'), memo:v('e-memo') }; }
-function tpSet(t){ captureEdit(); S.edit.form[S.edit.tp.f] = t; S.edit.tp = null; render(); }
+  S.edit.form = { staffId:id, date:s, kind:v('e-kind'), in:v('e-in'), out:v('e-out'), brk:v('e-brk'), site:v('e-site'), outSite:v('e-outSite'), early:v('e-early'), reason:v('e-reason'), memo:v('e-memo') }; }
+function tpSet(t){ captureEdit(); if (S.edit.tp.f === 'in' && S.edit.form.in !== t) S.edit.form.early = ''; S.edit.form[S.edit.tp.f] = t; S.edit.tp = null; render(); }
 
 /* ---------- シート：時刻の入力・修正 ---------- */
 function editSheet(){
@@ -1604,6 +1660,7 @@ function editSheet(){
   const d0 = getDay(id,s) || {}, st = byId(id) || {}, F = S.edit.form;
   const d = F ? Object.assign({}, d0, { kind:F.kind, site:F.site, outSite:F.outSite, in:F.in, out:F.out, brk:F.brk }) : d0;
   const isNew = !d0.in && !d0.kind;
+  const askE = d.in && d.in < startT() && (d.in !== d0.in || !!d0.early), ev = F && F.early ? F.early : d0.early === '1' ? '1' : d.in < earlyLine() ? '' : '0';   // 始業より前の時刻を入れたとき（前からの記録で時刻を変えないときは聞かない）
   return `<div class="sheet" data-act="editbg"><div class="box" role="dialog" aria-label="勤怠の入力">
     <h3>${esc(st.name)}　${dlabel(s)}　${isNew ? 'あとから入力' : '修正'}</h3>
     ${id !== S.me.id ? '<div class="small muted">代理で入力します。集計では特記「代理入力」として表示されます。</div>' : '<div class="small muted">ここで入れた時刻は、集計で特記として表示されます。</div>'}
@@ -1613,6 +1670,7 @@ function editSheet(){
       <label class="f">退勤の現場<span class="muted small">（出勤と違うときだけ）</span><input id="e-outSite" list="siteList2" value="${esc(d.outSite||'')}"><datalist id="siteList2">${S.sites.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
       <div class="f">出勤<input id="e-in" type="hidden" value="${esc(d.in||'')}"><button type="button" class="tbtn ${S.edit.tp && S.edit.tp.f==='in' ? 'on' : ''}" data-act="tpick" data-arg="in">${d.in ? esc(d.in) : '選ぶ'}</button></div>
       <div class="f">退勤<span class="muted small">（出勤より前の時刻＝翌日の退勤・夜勤）</span><input id="e-out" type="hidden" value="${esc(d.out||'')}"><button type="button" class="tbtn ${S.edit.tp && S.edit.tp.f==='out' ? 'on' : ''}" data-act="tpick" data-arg="out">${d.out ? (d.in && d.out < d.in ? '翌' : '') + esc(d.out) : '選ぶ'}</button></div>
+ ${askE ? `<label class="f">${jt(startT())}より前の出勤です<select id="e-early">${d.in < earlyLine() ? '<option value="">早出かどうか選んでください</option>' : ''}<option value="0" ${ev==='0'?'selected':''}>早出ではない（${jt(startT())}開始にする）</option><option value="1" ${ev==='1'?'selected':''}>早出（${jt(d.in)}から数える）</option></select></label>` : ''}
       <label class="f">休憩（分）<input id="e-brk" type="number" min="0" step="5" value="${esc(d.brk === undefined || d.brk === '' ? S.settings.break : d.brk)}"></label>
       <label class="f">理由（必須）<select id="e-reason"><option value="">選んでください</option>${REASONS.map(r => `<option ${F && F.reason===r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
     </div>
@@ -1806,8 +1864,15 @@ document.addEventListener('click', async e => {
       return;
     }
     // 打刻
+    case 'earlyAns': { const r = S.earlyAsk && S.earlyAsk.resolve; if (r) r({ act:arg }); return; }
+    case 'early': {
+      const [id, s, v] = arg.split('|');
+      run(async () => { const r = await api('early', { staffId:id, date:s, early:v }); putDay(r.day); S.history = null; toast(v === '1' ? `早出にしました（${jt(r.day.in)}から）` : `${jt(r.day.in)}開始にしました`); });
+      return;
+    }
     case 'punch': {
       const d = getDay(S.me.id, today()) || {};
+      if (arg === 'out' && d.in && !d.out && d.in === startT() && nowHM().slice(0,5) < d.in){ toast(`始業（${jt(d.in)}）より前なので、退勤は記録しません。仕事が中止になったときは担当に伝えてください`, true); return; }
       if ((arg === 'in' && d.in) || (arg === 'out' && d.out)){ S.confirm = arg; render(); return; }
       doPunch(arg); return;
     }
@@ -1832,13 +1897,14 @@ document.addEventListener('click', async e => {
     case 'tset': tpSet(arg); return;
     case 'thour': captureEdit(); S.edit.tp.h = Number(arg); render(); return;
     case 'tmin': tpSet(pad(S.edit.tp.h) + ':' + pad(Number(arg))); return;
-    case 'tstep': { captureEdit(); const f = S.edit.tp.f, c = S.edit.form[f]; if (!c) return; let m = (toMin(c) + Number(arg) + 1440) % 1440; S.edit.form[f] = pad(Math.floor(m/60)) + ':' + pad(m%60); S.edit.tp.h = Math.floor(m/60); render(); return; }
+    case 'tstep': { captureEdit(); const f = S.edit.tp.f, c = S.edit.form[f]; if (!c) return; let m = (toMin(c) + Number(arg) + 1440) % 1440; S.edit.form[f] = pad(Math.floor(m/60)) + ':' + pad(m%60); if (f === 'in') S.edit.form.early = ''; S.edit.tp.h = Math.floor(m/60); render(); return; }
     case 'nipopen': nipOpen(arg); return;
     case 'nipclose': nipClose(); return;
     case 'nipreload': loadNippou(true); return;
     case 'editsave': {
       const [id, s] = S.edit.key.split('|'); const v = k => ($('#'+k) || {}).value || '';
-      const form = { staffId:id, date:s, kind:v('e-kind'), in:v('e-in'), out:v('e-out'), brk:v('e-brk'), site:v('e-site'), outSite:v('e-outSite'), reason:v('e-reason'), memo:v('e-memo') };
+      const form = { staffId:id, date:s, kind:v('e-kind'), in:v('e-in'), out:v('e-out'), brk:v('e-brk'), site:v('e-site'), outSite:v('e-outSite'), early:v('e-early'), reason:v('e-reason'), memo:v('e-memo') };
+      if ($('#e-early') && !form.early){ S.edit.form = form; S.edit.err = '早出かどうかを選んでください'; render(); return; }
       S.edit.form = form; S.edit.saving = true; S.edit.err = ''; render();
       try {
         const r = await api('saveDay', form);
