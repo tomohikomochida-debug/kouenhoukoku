@@ -36,7 +36,7 @@ const CODE_MIN = { qr: 10, temp: 60 * 24 };
 const SHEETS = {
   staff:    ['id', 'name', 'disp', 'freeeNo', 'setting', 'pay', 'role', 'punch', 'join', 'active', 'birth'],   // birth：生年月日（親方・事務担当と本人だけに見せる）
   days:     ['key', 'staffId', 'date', 'kind', 'half', 'pay', 'leaveBy', 'in', 'out', 'brk', 'site', 'src', 'by', 'lag', 'bio', 'gps', 'lat', 'lng', 'acc', 'checked', 'updatedAt', 'dist', 'away', 'direct', 'outSite', 'outDist', 'outFar', 'early'],   // early：始業30分前より前の出勤の答え（1=早出 0=早出ではない ?=まだ聞けていない）
-  punches:  ['receivedAt', 'staffId', 'type', 'pressedAt', 'date', 'time', 'lat', 'lng', 'acc', 'site', 'clientId', 'bio', 'device'],
+  punches:  ['receivedAt', 'staffId', 'type', 'pressedAt', 'date', 'time', 'lat', 'lng', 'acc', 'site', 'clientId', 'bio', 'device', 'note'],   // note：送り方・何回目で届いたか・前の失敗の理由・反映しなかった打刻の印
   history:  ['at', 'by', 'staffId', 'date', 'field', 'before', 'after', 'reason'],
   calendar: ['date', 'off'],
   closings: ['period', 'status', 'by', 'at'],
@@ -68,6 +68,7 @@ function doPost(e) {
   try {
     body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     ensureInit_();
+    startFixOnce_();
     const fn = API[body.action];
     if (!fn) throw err_('知らない操作です：' + body.action);
     return out_(Object.assign({ ok: true }, fn(body) || {}));
@@ -753,7 +754,7 @@ function attachTrace_(days, from, to) {
     if (h.date < from || h.date > to || String(h.reason || '') === 'スマホ打刻') return;
     const d = map[key(h.staffId, h.date)]; if (!d) return;
     const v = String(h.at || '').slice(5, 16).replace('-', '/') + '　' + (h.by || '') + '・' + (h.reason || '');
-    if (h.field === '出勤') d.inEnt = v;
+    if (h.field === '出勤') d.inEnt = d.inEnt && h.reason === START_FIX_WHY ? d.inEnt + '（そのあと、始業にそろえた）' : v;   // まとめてそろえた日も、だれがどんな理由で直したかは残して見せる
     if (h.field === '退勤') d.outEnt = v;
   });
   return days;
@@ -1143,6 +1144,43 @@ function ensureInit_() {
     }
     P.setProperty('TC_INIT', INIT_VERSION);
   } finally { lock.releaseLock(); }
+}
+/** 1回だけ：7:30開始の決まりを、締めていない12月分（11/21〜）と 12/29 までの記録にも当てはめる（事務担当の確認 2026-12-29）
+    ・早出の日（12/19・26・27・28）は出勤の時刻をそのままにして「早出」の印を付ける
+    ・ほかの日の始業より前の出勤は始業から。12/29 の7:00より前は「早出か未確認」にして本人か担当に答えてもらう
+    ・打刻した時刻（punches）は変えない。変えた日は修正履歴に1日ずつ残す。もう一度動いても二重には変えない */
+const START_FIX = { key: 'TC_START_FIX', id: '2026-12-29', from: '2026-11-21', to: '2026-12-29', early: ['2026-12-19', '2026-12-26', '2026-12-27', '2026-12-28'] };
+const START_FIX_WHY = '始業にそろえた（7:30開始の決まり）';
+function startFixOnce_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty(START_FIX.key) === START_FIX.id) return;
+  try {
+    withLock_(() => {
+      if (P.getProperty(START_FIX.key) === START_FIX.id) return;
+      const start = startT_(), line = earlyLine_(start), t = dataTable_('days'), at = fmt_(new Date(), 'yyyy-MM-dd HH:mm'), hist = [], ups = [];
+      t.rows.forEach(r => {
+        const inT = String(r.in || '');
+        if (r.date < START_FIX.from || r.date > START_FIX.to || !inT || inT >= start || r.early || isClosedDate_(r.date)) return;
+        const h = { at, by: 'アプリ（まとめて）', staffId: r.staffId, date: r.date };
+        if (START_FIX.early.indexOf(r.date) >= 0) { ups.push([r, { early: '1' }]); hist.push(Object.assign(h, { field: '早出', before: '（なし）', after: '早出', reason: '早出の日（事務担当の確認）' })); }
+        else if (r.date === START_FIX.to && inT < line) ups.push([r, { early: '?' }]);
+        else { ups.push([r, { in: start, early: inT < line ? '0' : '' }]); hist.push(Object.assign(h, { field: '出勤', before: inT, after: start, reason: START_FIX_WHY })); }
+      });
+      // 出勤を2回押した日：2回目は記録に使っていないので、印を付けて「打刻した時刻」の表示からも外す（12/19〜）
+      const pt = dataTable_('punches'), seen = {}, pups = [];
+      pt.rows.forEach(r => {
+        if (r.type !== 'in' || r.date < '2026-12-19') return;
+        const k = r.staffId + '|' + r.date;
+        if (seen[k] && !r.note) pups.push([r, { note: '反映せず（出勤はもう ' + seen[k] + ' で記録あり）' }]);
+        if (!seen[k]) seen[k] = String(r.time);
+      });
+      dataTable_('history').appendMany(hist);
+      ups.forEach(u => t.update(u[0], u[1]));
+      pups.forEach(u => pt.update(u[0], u[1]));
+      SpreadsheetApp.flush();
+      P.setProperty(START_FIX.key, START_FIX.id);
+    });
+  } catch (x) { /* 混み合っているときは、次に開いたときにもう一度 */ }
 }
 function setup() { ensureInit_(); return 'ok'; }
 
