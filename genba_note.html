@@ -669,17 +669,19 @@ function mtFind() {
   return window.NinkuCore.sameSites(mtList(), { aliases: mtAliases(), notSame: MT.data.notSame, since: (y - 1) + '-04-01', nearSince: y + '-04-01' });
 }
 let MG = {};   // 画面に出ている組（番号 → 組）
+const mtGo = (to, n, since) => '「' + to.replace(/\s+/g, ' ') + '」にまとめる' + (since ? '（' + since + 'から）' : '（日報' + n + '件）');
 function mtCard(g, hand) {
   MG[g.id] = g; const done = MT.res[g.id];
-  if (done) return '<div class="card"><div class="memo-box" style="background:var(--leaf-soft);border-color:#C9DACF">「' + esc(done.to) + '」にまとめました。' + (done.reports ? '日報 <b>' + done.reports + '</b>件を直しました。' : '現場の一覧を1つにしました。') + (done.others ? '段取り・残材処分などの記録も ' + done.others + 'か所直しました。' : '') + (done.warn ? '<br><span style="color:var(--danger)">' + esc(done.warn) + '</span>' : '') + '</div><button class="btn block sm" type="button" data-mt="undo" data-b="' + esc(done.batch) + '" style="margin-top:8px">↩ 元に戻す</button></div>';
-  const cons = new Set(g.items.map(e => e.con).filter(Boolean)).size, s = MT.sel[g.id] || (MT.sel[g.id] = { to: g.items[0].name, off: [], other: '' }), to = s.other.trim() || s.to, on = g.items.filter(e => !s.off.includes(e.name)), n = on.reduce((a, e) => a + e.n, 0), ok = on.some(e => e.name !== to) && (on.length > 1 || !!s.other.trim());
+  if (done) return '<div class="card"><div class="memo-box" style="background:var(--leaf-soft);border-color:#C9DACF">「' + esc(done.to) + '」にまとめました。' + (done.reports ? '日報 <b>' + done.reports + '</b>件を直しました。' : '現場の一覧を1つにしました。') + (done.left ? '古い日報 ' + done.left + '件は、前の名前のまま残しました。' : '') + (done.others ? '段取り・残材処分などの記録も ' + done.others + 'か所直しました。' : '') + (done.warn ? '<br><span style="color:var(--danger)">' + esc(done.warn) + '</span>' : '') + '</div><button class="btn block sm" type="button" data-mt="undo" data-b="' + esc(done.batch) + '" style="margin-top:8px">↩ 元に戻す</button></div>';
+  const cons = new Set(g.items.map(e => e.con).filter(Boolean)).size, s = MT.sel[g.id] || (MT.sel[g.id] = { to: g.items[0].name, off: [], other: '', since: '' }), to = s.other.trim() || s.to, on = g.items.filter(e => !s.off.includes(e.name)), n = on.reduce((a, e) => a + e.n, 0), ok = on.some(e => e.name !== to) && (on.length > 1 || !!s.other.trim());
   return '<div class="card" data-gid="' + esc(g.id) + '">' + g.items.map((e, i) => {
     const off = s.off.includes(e.name), keep = !off && !s.other.trim() && e.name === s.to;
     return '<div class="mi' + (off ? ' off' : keep ? ' keep' : '') + '"><button type="button" class="pick" data-mt="pick" data-i="' + i + '" aria-pressed="' + keep + '"><span class="nm">' + esc(e.name) + '<small>' + esc([cons > 1 ? e.con : '', e.n ? '日報' + e.n + '件' : '日報なし', e.last ? (e.first === e.last ? e.last : '最後 ' + e.last) : '', e.state === '終了' ? '終了' : ''].filter(Boolean).join('・')) + '</small></span><span class="st">' + (off ? '外した' : keep ? '✓ 残す' : 'まとめる') + '</span></button>' +
       '<button type="button" class="x" data-mt="off" data-i="' + i + '">' + (off ? '入れる' : '外す') + '</button></div>';
   }).join('') +
     '<details class="mini"' + (s.other ? ' open' : '') + '><summary>この中にない名前にする</summary><input type="text" data-mt-other placeholder="正しい名前を入れる" value="' + esc(s.other) + '"></details>' +
-    '<button class="btn primary block" type="button" data-mt="go"' + (ok ? '' : ' disabled') + '>「' + esc(to.replace(/\s+/g, ' ')) + '」にまとめる（日報' + n + '件）</button>' +
+    '<details class="mini"' + (s.since ? ' open' : '') + '><summary>古い日報は別の現場なので、入れない</summary><label class="hint" style="display:block;margin:0 0 4px">この日からあとの日報だけをまとめる</label><input type="date" data-mt-since value="' + esc(s.since) + '"></details>' +
+    '<button class="btn primary block" type="button" data-mt="go"' + (ok ? '' : ' disabled') + '>' + esc(mtGo(to, n, s.since)) + '</button>' +
     '<button class="btn block sm" type="button" data-mt="' + (hand ? 'handClear' : 'not') + '" style="margin-top:8px">' + (hand ? '選び直す' : '別の現場なので、まとめない') + '</button></div>';
 }
 function drawMatome() {
@@ -702,8 +704,8 @@ function mtHits() {
   MT.hits = Object.values(by).filter(e => e.names.concat(e.name).some(n => norm(n).includes(q)) && !MT.hand.some(h => h.name === e.name)).sort((a, b) => a.last < b.last ? 1 : -1).slice(0, 12);
   el.innerHTML = MT.hits.length ? MT.hits.map((e, i) => '<button type="button" class="site" data-mt="add" data-i="' + i + '"><div class="nm">＋ ' + esc(e.name) + '</div><div class="sub">' + esc([e.con, e.n ? '日報' + e.n + '件' : '日報なし', e.last ? '最後 ' + e.last : ''].filter(Boolean).join('・')) + '</div></button>').join('') : '<div class="empty">' + (MT.hand.length ? 'ほかに' : '') + '当てはまる現場がありません</div>';
 }
-async function zaizaiSites(names) {   // 残材処分の記録のうち、この現場名が入っている一台ずつ
-  const d = await getJSON(ZAIZAI_URL + '?action=list', 40000), all = d.records || [], g = {}, hit = new Set(all.filter(r => r.denpyo && names.includes(String(r.site || '').trim())).map(r => r.denpyo));
+async function zaizaiSites(names, since) {   // 残材処分の記録のうち、この現場名が入っている一台ずつ
+  const d = await getJSON(ZAIZAI_URL + '?action=list', 40000), all = d.records || [], g = {}, hit = new Set(all.filter(r => r.denpyo && names.includes(String(r.site || '').trim()) && !(since && ymdOf(r.date) < since)).map(r => r.denpyo));
   all.forEach(r => { if (hit.has(r.denpyo)) (g[r.denpyo] = g[r.denpyo] || []).push(r); }); return g;
 }
 async function zaizaiPut(rows, k, change) {   // 一台の全部の行を送る（行が欠けると消えてしまうため）。change(現場名, 何行目) が新しい名前を返した行だけ直す
@@ -719,14 +721,14 @@ async function mtRun(g, b) {
   const s = MT.sel[g.id], to = (s.other.trim() || s.to), names = [...new Set(g.items.filter(e => !s.off.includes(e.name)).flatMap(e => [e.name].concat(e.names || [])))].filter(n => n !== to);
   if (MT.busy || !names.length) return; MT.busy = true; spin(b, 'まとめています…（30秒ほど）');
   try {
-    const r = await mtPost({ mode: 'siteMerge', names, to }), kind = b.closest('[data-fd="hand"]') ? 'hand' : b.closest('[data-fd="near"]') ? 'near' : 'same'; let warn = '', zz = 0;
+    const r = await mtPost({ mode: 'siteMerge', names, to, since: s.since }), kind = b.closest('[data-fd="hand"]') ? 'hand' : b.closest('[data-fd="near"]') ? 'near' : 'same'; let warn = '', zz = 0;
     try {
-      const zg = await zaizaiSites(names), ks = Object.keys(zg), done = []; let miss = 0;
+      const zg = await zaizaiSites(names, s.since), ks = Object.keys(zg), done = []; let miss = 0;
       for (let i = 0; i < ks.length; i++) { spin(b, '残材処分を直しています ' + (i + 1) + '/' + ks.length); let x = false; try { x = await zaizaiPut(zg[ks[i]], ks[i], n => names.includes(n) ? to : null); } catch (e) { } if (x) done.push(x); else miss++; }
       if (done.length) await mtPost({ mode: 'siteMergeZaizai', batch: r.batch, from: names.join('、'), to, items: done });
       zz = done.length; if (miss) warn = '残材処分の ' + miss + '台は直せませんでした。「残材処分」で現場を選び直してください。';
     } catch (e) { warn = '残材処分の記録は読めませんでした。前の書き方が残っていれば「残材処分」で直してください。'; }
-    MT.res[g.id] = { batch: r.batch, to, reports: r.reports, others: r.others + zz, warn, k: kind }; if (kind === 'hand') MT.hand = [];
+    MT.res[g.id] = { batch: r.batch, to, reports: r.reports, left: r.left || 0, others: r.others + zz, warn, k: kind }; if (kind === 'hand') MT.hand = [];
     delete MT.sel[g.id]; mtCalendar(r.dates || [], [to]); await Promise.all([load(), loadMatome()]);
   } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; drawMatome(); }
 }
@@ -744,7 +746,8 @@ $('matomeBtn').addEventListener('click', () => openMatome(true));
 $('mtBody').addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.fd; if (id) { const o = mtOpen(); o[id] = e.target.open; lsSet('note_mt_open', o); } }, true);
 $('mtBody').addEventListener('input', e => {
   if (e.target.id === 'mtQ') { MT.q = e.target.value; mtHits(); return; }
-  if (e.target.matches('[data-mt-other]')) { const c = e.target.closest('[data-gid]'), g = MG[c.dataset.gid], s = MT.sel[g.id]; s.other = e.target.value; const to = s.other.trim() || s.to, on = g.items.filter(x => !s.off.includes(x.name)), b = c.querySelector('[data-mt="go"]'); b.textContent = '「' + to + '」にまとめる（日報' + on.reduce((a, x) => a + x.n, 0) + '件）'; b.disabled = !on.some(x => x.name !== to);
+  if (e.target.matches('[data-mt-since]')) { const g = MG[e.target.closest('[data-gid]').dataset.gid]; MT.sel[g.id].since = e.target.value; const s = MT.sel[g.id], on = g.items.filter(x => !s.off.includes(x.name)); e.target.closest('[data-gid]').querySelector('[data-mt="go"]').textContent = mtGo(s.other.trim() || s.to, on.reduce((a, x) => a + x.n, 0), s.since); return; }
+  if (e.target.matches('[data-mt-other]')) { const c = e.target.closest('[data-gid]'), g = MG[c.dataset.gid], s = MT.sel[g.id]; s.other = e.target.value; const to = s.other.trim() || s.to, on = g.items.filter(x => !s.off.includes(x.name)), b = c.querySelector('[data-mt="go"]'); b.textContent = mtGo(to, on.reduce((a, x) => a + x.n, 0), s.since); b.disabled = !on.some(x => x.name !== to);
     c.querySelectorAll('.mi').forEach((el, i) => { const x = g.items[i], off = s.off.includes(x.name), k = !off && !s.other.trim() && x.name === s.to; el.classList.toggle('keep', k); el.querySelector('.st').textContent = off ? '外した' : k ? '✓ 残す' : 'まとめる'; }); }
 });
 $('mtBody').addEventListener('click', async e => {

@@ -5123,6 +5123,7 @@ function renameUndo_(batch, by) {
  *  同じ現場をまとめる（現場ノート）：書き方がちがう同じ現場（漢字ちがい、「第3」と「第三」など）を、1つの名前にそろえる
  *  ・日報（アーカイブも）・段取り・道具の持ち出し・注意点・やること・工事写真などの現場名を、残す名前に書きかえる
  *  ・現場マスタは残す1行だけにし、ほかの書き方は「別名」に入れる。次に同じ書き方で足されても、残した名前になる
+ *  ・since（日付）を付けると、それより前の日報は別の現場として触らない。前の日報に残る書き方は、別名にも入れない（集計で混ざるため）
  *  ・残材処分の記録（別のGAS）は画面の側で直し、直した所を siteMergeZaizai で履歴に残す
  *  ・元に戻すときは、行の番号だけでなく1列目の値（日報なら record_id）も合わせて探す。日報は上に足されるので、番号だけだとずれるため
  *  ・できるのは、親方と事務担当（タイムカードのログインで確かめる）
@@ -5182,8 +5183,15 @@ function siteMerge_(b) {
   var put = function (kind, ssId, sheet, id, col, old, nv) { log.push([batch, at, by, fromT, to, kind, ssId, sheet, id, col, old, nv]); };
   var inSet = function (v) { return is['_' + String(v == null ? '' : v).trim()] === 1; };
 
+  var bookId = prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID), book = SpreadsheetApp.openById(bookId), tz = book.getSpreadsheetTimeZone() || TZ, since = /^\d{4}-\d\d-\d\d$/.test(b.since || '') ? b.since : '', stay = {}, left = 0;
+  var ymd = function (d) { return d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); };
+  if (since) ['日報データ', '日報アーカイブ'].forEach(function (sn) {   // 前の日報に残る書き方
+    var sh = book.getSheetByName(sn); if (!sh || sh.getLastRow() < 2) return; var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = h.indexOf('現場名'), dc = h.indexOf('日付'); if (c < 0 || dc < 0) return;
+    var m = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, m, 1).getValues(), d = sh.getRange(2, dc + 1, m, 1).getValues(); s.forEach(function (x, k) { if (inSet(x[0]) && ymd(d[k][0]) < since) { stay['_' + String(x[0]).trim()] = 1; left++; } });
+  });
+
   /* 1. 現場マスタ：残す1行を決め、別名を足す */
-  var bookId = prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID), t = siteSheet_(), vals = t.sh.getDataRange().getValues(), col = siteCols_(t.head), hit = [], same = -1, i;
+  var t = siteSheet_(), vals = t.sh.getDataRange().getValues(), col = siteCols_(t.head), hit = [], same = -1, i;
   var rank = function (i) { var s = String(vals[i][col.state] || ''); return s === '終了' ? 2 : s === '仮登録' ? 1 : 0; };
   for (i = 1; i < vals.length; i++) {
     if (String(vals[i][col.name] || '').trim() === to) { if (same < 0 || rank(i) < rank(same)) same = i; }
@@ -5195,7 +5203,7 @@ function siteMerge_(b) {
     var w = [], setM = function (k, v) { if (col[k] == null || String(vals[keep][col[k]]) === String(v)) return; put('sitecell', bookId, SITE_SHEET, keepId + '@' + (keep + 1), t.head[col[k]], vals[keep][col[k]], v); vals[keep][col[k]] = v; w.push({ r: keep, c: col[k], v: v }); };
     var al = siteAliasList_(vals[keep][col.aliases]).concat(froms), best = Math.min.apply(null, [keep].concat(dels).map(rank));
     dels.forEach(function (d) { al = al.concat(siteAliasList_(vals[d][col.aliases])); });
-    al = al.filter(function (a, k) { return a !== to && !/[｜|、,，]/.test(a) && al.indexOf(a) === k; });
+    al = al.filter(function (a, k) { return a !== to && !stay['_' + a] && !/[｜|、,，]/.test(a) && al.indexOf(a) === k; });
     if (rank(keep) > best) setM('state', best ? '仮登録' : '稼働中');
     setM('name', to); setM('aliases', al.join('、'));
     ['start', 'address', 'company', 'contact', 'memo', 'lat', 'lng'].forEach(function (k) {   // 空いている欄は、まとめる方から写す
@@ -5212,21 +5220,22 @@ function siteMerge_(b) {
   }
 
   /* 2. 日報（日報データ・アーカイブ・削除済みなど、「現場名」の列がある表） */
-  var book = SpreadsheetApp.openById(bookId), tz = book.getSpreadsheetTimeZone() || TZ;
   book.getSheets().forEach(function (sh) {
     var name = sh.getName(); if (name.indexOf(SITE_SHEET) === 0 || sh.getLastRow() < 2) return;
     var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = h.indexOf('現場名'), dc = h.indexOf('日付'); if (c < 0) return;
-    var last = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, last, 1).getValues(), w2 = [], ids = null, ds = null;
+    var last = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, last, 1).getValues(), w2 = [], ids = null, ds = null, go = {};
     for (var r = 0; r < last; r++) {
       if (!inSet(s[r][0])) continue;
       if (!ids) { ids = sh.getRange(2, 1, last, 1).getValues(); ds = dc < 0 ? null : sh.getRange(2, dc + 1, last, 1).getValues(); }
+      if (since && ds && ymd(ds[r][0]) < since) continue;
+      go[r] = 1;
       put('sitecell', bookId, name, siteRowId_(ids[r][0]) + '@' + (r + 2), '現場名', s[r][0], to); w2.push({ r: r + 1, c: c, v: to });
-      if (name === '日報データ' && ds) { var d = ds[r][0]; d = d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); if (d >= JISSEKI_SINCE) dates.push({ date: d, site: String(s[r][0]).trim() }); }
+      if (name === '日報データ' && ds) { var d = ymd(ds[r][0]); if (d >= JISSEKI_SINCE) dates.push({ date: d, site: String(s[r][0]).trim() }); }
     }
     siteWrite_(sh, w2); if (/^日報(データ|アーカイブ)$/.test(name)) n.reports += w2.length;
     if (name === '日報データ' && w2.length) {   // 書いている間に、だれかの日報が上に足されて行がずれていたら、正しい行に直す
       SpreadsheetApp.flush(); var want = {}, fix = [], m = sh.getLastRow() - 1, i2 = sh.getRange(2, 1, m, 1).getValues(), s2 = sh.getRange(2, c + 1, m, 1).getValues();
-      ids.forEach(function (x, k) { want['_' + siteRowId_(x[0])] = inSet(s[k][0]) ? to : s[k][0]; });
+      ids.forEach(function (x, k) { want['_' + siteRowId_(x[0])] = go[k] ? to : s[k][0]; });
       i2.forEach(function (x, k) { var e = want['_' + siteRowId_(x[0])]; if (e != null && String(e) !== String(s2[k][0])) fix.push({ r: k + 1, c: c, v: e }); });
       siteWrite_(sh, fix);
     }
@@ -5249,7 +5258,7 @@ function siteMerge_(b) {
     } catch (e) { Logger.log('現場をまとめる：' + key + '：' + e); }
   });
   siteLogAdd_(log); siteMergeClear_();
-  return { ok: true, batch: batch, to: to, reports: n.reports, others: n.others, rows: dels.length, inMaster: keep >= 0, dates: dates };
+  return { ok: true, batch: batch, to: to, reports: n.reports, others: n.others, rows: dels.length, inMaster: keep >= 0, left: left, dates: dates };
 }
 function siteRefNew_(type, v, inSet, to, idMap) {   // 書きかえるときだけ新しい値を返す
   var s = String(v == null ? '' : v); if (!s) return null;
