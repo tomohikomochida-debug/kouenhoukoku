@@ -495,17 +495,27 @@ async function shareCustomSites(fromAdd){
       body:JSON.stringify({app:'nippou',mode:'addSite',sites:todo.map(x=>({cat:x.cat,contract:x.contract||'',site:x.site})),by:author||''})},20000);
     const j=await res.json(); if(!j.ok) throw new Error(j.error||'');
     const rs=j.results||[];
-    todo.forEach((x,i)=>{ const r=rs[i]; if(r&&r.ok){ x.shared=true; x.sharedAs=r.name; } });
+    todo.forEach((x,i)=>{ const r=rs[i]; if(r&&r.ok){ x.shared=true; x.sharedAs=r.name; x.sharedAt=Date.now(); if(r.existed&&r.name&&r.name!==x.site) useRealSite(x,r); } });
     try{ localStorage.setItem('nippou_custom_sites',JSON.stringify(c)); }catch(e){}
-    if(fromAdd){ const r=rs[rs.length-1]||{};
-      toast(r.existed?('「'+r.name+'」はもう現場の一覧にありました（みんなの一覧に出ています）'):('「'+(r.name||todo[todo.length-1].site)+'」をみんなの現場一覧に入れました（親方が確認するまで「仮登録」）')); }
+    if(fromAdd){ const r=rs[rs.length-1]||{}, was=todo[todo.length-1].site;
+      toast(r.existed&&r.name!==was?('「'+was+'」は「'+r.name+'」と同じ現場なので、「'+r.name+'」にしました'):r.existed?('「'+r.name+'」はもう現場の一覧にありました（みんなの一覧に出ています）'):('「'+(r.name||todo[todo.length-1].site)+'」をみんなの現場一覧に入れました（親方が確認するまで「仮登録」）')); }
   }catch(e){
     if(fromAdd) toast('電波が弱いので、追加した現場はこの端末に覚えておき、次に開いたときにみんなの一覧へ送ります');
   }finally{ _sharing=false; }
 }
+/* 足した名前が、もうある現場の別の書き方だったとき：開いている日報の現場名を、正しい名前に置きかえる */
+function useRealSite(x,r){
+  Object.keys(sites).forEach(id=>{ const d=sites[id]; if(d.site!==x.site||d.cat!==x.cat) return;
+    const g=MASTER.siteGroups[d.cat], l=Array.isArray(g)?g:g&&g[d.contract]; if(!l) return;
+    const i=l.indexOf(x.site); if(i>=0) l.splice(i,1); if(!l.includes(r.name)) l.push(r.name); d.site=r.name;
+    const el=document.getElementById('site-'+id), s=el&&el.querySelector('[data-site]'); if(!s) return;
+    s.innerHTML='<option value="">現場を選ぶ…</option>'+l.map(n=>`<option${n===d.site?' selected':''}>${n}</option>`).join(''); s.dispatchEvent(new Event('change')); });
+}
 function loadCustom(){
   let c=[]; try{ c=JSON.parse(localStorage.getItem('nippou_custom_sites')||'[]'); }catch(e){}
   c.forEach(x=>{ const g=MASTER.siteGroups; if(!(x.cat in g)) return;
+    if(x.site && x.shared && !(Date.now()-(x.sharedAt||0)<864e5)) return;   // 送り終えた現場は、みんなの一覧の方で出る（あとで1つにまとめた・終わった現場を、この端末だけに残さない）
+    if(x.site && x.shared && x.sharedAs) x=Object.assign({},x,{site:x.sharedAs});
     if(Array.isArray(g[x.cat])){ if(x.site && !g[x.cat].includes(x.site)) g[x.cat].push(x.site); }
     else{ if(x.contract){ if(!g[x.cat][x.contract]) g[x.cat][x.contract]=[];
       if(x.site && !g[x.cat][x.contract].includes(x.site)) g[x.cat][x.contract].push(x.site); } }
