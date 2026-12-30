@@ -97,6 +97,20 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .loading{display:inline-block;width:16px;height:16px;border:2px solid rgba(255,255,255,.5);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-3px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{color:var(--bark);text-align:center;padding:18px 10px;font-size:14px}
+/* 同じ現場をまとめる */
+.mi{display:flex;align-items:stretch;gap:8px;margin-bottom:8px}
+.mi .pick{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;font:inherit;border:1px solid var(--line);background:var(--field);color:var(--ink);border-radius:10px;padding:9px 12px;min-height:56px;cursor:pointer}
+.mi .pick .nm{flex:1;min-width:0;font-size:17px;font-weight:700;line-height:1.35;overflow-wrap:anywhere;white-space:pre-line}
+.mi .pick .nm small{display:block;font-size:12px;font-weight:400;color:var(--bark);white-space:normal}
+.mi .pick .st{flex:none;font-size:12px;font-weight:700;color:var(--tape)}
+.mi.keep .pick{border:2px solid var(--leaf);background:var(--leaf-soft)}.mi.keep .st{color:var(--leaf)}
+.mi.off .pick{opacity:.5}.mi.off .st{color:var(--bark)}
+.mi .x{flex:none;width:62px;font:inherit;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--bark);border-radius:10px;cursor:pointer}
+details.fd{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:12px}
+details.fd>summary{cursor:pointer;padding:13px 14px;font-weight:700;color:var(--leaf);font-size:15px}
+details.fd>.in{padding:0 14px 14px}
+details.fd .card{box-shadow:none;background:var(--paper)}
+details.mini{margin:2px 0 10px}details.mini>summary{cursor:pointer;font-size:13px;color:var(--bark);padding:6px 0}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -113,7 +127,8 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
     <div class="chips" id="kindChips"></div>
     <label class="toggle"><input type="checkbox" id="showEnd">終わった現場も出す</label>
     <div id="siteList"><div class="empty">読み込み中…</div></div>
-    <div id="adminTools" hidden style="margin-top:16px">
+    <div id="matomeTools" hidden style="margin-top:16px"><button class="btn block" type="button" id="matomeBtn">🔗 同じ現場をまとめる（書き方がちがう名前を1つに）</button></div>
+    <div id="adminTools" hidden style="margin-top:8px">
       <button class="btn block" type="button" id="addSiteBtn">＋ 新しい現場を追加</button>
       <button class="btn block" type="button" id="importBtn" style="margin-top:8px">📥 物件マスタから住所・連絡先を写す</button>
       <button class="btn block" type="button" id="renameBtn" style="margin-top:8px">🔤 委託名をまとめる（まちがった名前を正しい名前に）</button>
@@ -124,11 +139,17 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
     <button class="back" type="button" id="backBtn">‹ 現場の一覧</button>
     <div id="siteBody"></div>
   </section>
+
+  <section id="matomeView" hidden>
+    <button class="back" type="button" id="mtBack">‹ もどる</button>
+    <div id="mtBody"></div>
+  </section>
 </main>
 
 <div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
+<script src="lib/ninku_core.js?v=2"></script>
 <script>
 /* ============ 設定 ============ */
 // 現場アプリGAS（段取り・道具管理・要点まとめ・現場ノートなどで共通の1本）
@@ -158,9 +179,11 @@ async function getJSON(url, ms) { const ac = new AbortController(), tm = setTime
 async function postJSON(url, body) { return (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })).json(); }
 
 /* ============ データ ============ */
-let SITES = [], CAUTIONS = [], ADMINS = ['親方'], CUR = null, KIND = lsGet(LS.kind, '');
+let LOADED = false, SITES = [], CAUTIONS = [], ADMINS = ['親方'], CUR = null, KIND = lsGet(LS.kind, '');
 const me = () => lsGet(LS.me, '') || rawGet('nippou_author');
 const isAdmin = () => ADMINS.includes(me());
+const tcToken = () => String(lsGet('tc_token', '') || '');
+const canMerge = () => { const m = lsGet('tc_me', null); return isAdmin() || !!(tcToken() && m && (m.role === 'boss' || m.role === 'office')); };   // 親方と事務担当（タイムカードのログイン）
 async function load() {
   try {
     const r = await getJSON(GAS_URL + '?app=note&action=data');
@@ -173,7 +196,7 @@ async function load() {
     else showError('現場の一覧を読み込めませんでした。' + (e.message && !/fetch|abort/i.test(e.message) ? e.message : NET_ERR));
   }
   if (CUR) CUR = SITES.find(s => s.id === CUR.id) || CUR;
-  render();
+  LOADED = true; render();
 }
 const cautionsOf = s => CAUTIONS.filter(c => c.siteId === s.id || (!c.siteId && norm(c.site) === norm(s.name)));
 const activeCautions = s => cautionsOf(s).filter(c => (c.state || '有効') === '有効');
@@ -185,7 +208,8 @@ function findSite(key) {
 
 /* ============ 一覧 ============ */
 function render() {
-  $('adminTools').hidden = !isAdmin();
+  $('adminTools').hidden = !isAdmin(); $('matomeTools').hidden = !canMerge();
+  $('matomeView').hidden = !MT.on; if (MT.on) { $('listView').hidden = $('siteView').hidden = true; return; }
   if (CUR) return renderSite();
   $('listView').hidden = false; $('siteView').hidden = true;
   $('kindChips').innerHTML = ['', ...KINDS].map(k => '<button type="button" class="chip' + (k === KIND ? ' on' : '') + '" data-kind="' + k + '">' + (k || '全部') + '</button>').join('');
@@ -220,7 +244,7 @@ function renderSite() {
       (s.note ? '<dt>備考</dt><dd>' + esc(s.note) + '</dd>' : '') +
     '</dl>' +
     '<div class="sec">📝 段取りメモ（段取りカードに出ます）</div>' + (s.memo ? '<div class="memo-box">' + esc(s.memo) + '</div>' : '<p class="hint" style="margin:0">駐車場所・鍵・集合場所など、毎回伝えたいことを書いておけます。</p>') +
-    (s.state === '仮登録' ? '<div class="memo-box" style="margin-top:10px">日報で追加された現場です（' + esc(String(s.note || '').replace(/^日報から追加：/, '')) + '）。名前と種類が正しければ' + (isAdmin() ? '「正式な現場にする」を押してください。表記ちがいの同じ現場なら「直す」で状態を「終了」にしてください。' : '親方が確認します。') + '</div>' +
+    (s.state === '仮登録' ? '<div class="memo-box" style="margin-top:10px">日報で追加された現場です（' + esc(String(s.note || '').replace(/^日報から追加：/, '')) + '）。名前と種類が正しければ' + (isAdmin() ? '「正式な現場にする」を押してください。書き方がちがうだけの同じ現場なら、一覧の下の「同じ現場をまとめる」で1つにしてください。' : '親方が確認します。') + '</div>' +
       (isAdmin() ? '<button class="btn primary block sm" type="button" data-act="confirmSite" style="margin-top:8px">✓ 正式な現場にする</button>' : '') : '') +
     '<button class="btn block sm" type="button" data-act="editSite" style="margin-top:10px">✏️ 現場の情報を直す</button></div>' +
     '<div class="card"><div class="row2" style="align-items:center"><div class="sec" style="margin:0">⚠ 注意点 ' + act.length + '件</div><button class="btn primary sm" type="button" data-act="addCaution" style="flex:none">＋ 注意点を追加</button></div>' +
@@ -615,15 +639,140 @@ function openRename() {
 }
 $('renameBtn').addEventListener('click', openRename);
 
+/* ============ 同じ現場をまとめる（親方・事務担当）：書き方がちがう同じ現場を、1つの名前にそろえる ============
+   似ている名前を見つける計算は lib/ninku_core.js の sameSites（日報の集計の知らせと同じ）。書きかえは共通GASの siteMerge_、
+   残材処分の記録（別のGAS）はここから一台ずつ。書きかえた所は履歴に残り、いつでも元に戻せる */
+const MT = { on: false, pushed: false, data: null, sel: {}, res: {}, hand: [], q: '', busy: false };
+const mtPost = (o) => postJSON(GAS_URL, Object.assign({ app: 'note', by: me(), token: tcToken() }, o)).then(r => { if (!r.ok) throw new Error(/unknown mode/.test(r.error || '') ? '共通GASの更新がまだです（数分で反映されます）' : (r.error || NET_ERR)); return r; });
+const jaMsg = e => /[ぁ-んァ-ヶ一-龠]/.test((e && e.message) || '') ? e.message : NET_ERR;
+const mtOpen = () => lsGet('note_mt_open', {});
+const mtFold = (id, title, inner, open) => '<details class="fd" data-fd="' + id + '"' + ((mtOpen()[id] ?? open) ? ' open' : '') + '><summary>' + title + '</summary><div class="in">' + inner + '</div></details>';
+function openMatome(push) {
+  if (!canMerge()) return toast('現場をまとめられるのは、親方と事務担当だけです');
+  MT.on = true; MT.pushed = !!push; if (push) history.pushState({ mt: 1 }, '', location.pathname + '?matome=1');
+  render(); window.scrollTo(0, 0); drawMatome(); loadMatome();
+}
+function closeMatome() { MT.on = false; history.replaceState(null, '', location.pathname); render(); window.scrollTo(0, 0); }
+$('mtBack').addEventListener('click', () => { if (MT.pushed || /nippou_dashboard/.test(document.referrer)) history.back(); else closeMatome(); });
+window.addEventListener('popstate', () => { if (MT.on && !(history.state && history.state.mt)) closeMatome(); });
+async function loadMatome() {
+  try { const r = await mtPost({ mode: 'siteNames' }); MT.data = r; MT.err = ''; } catch (e) { MT.err = jaMsg(e); }
+  if (MT.on) drawMatome();
+}
+function mtList() {   // 日報に出てくる名前＋現場マスタ
+  return (MT.data.names || []).map(a => ({ name: a[0], cat: a[1], con: a[2], n: a[3], first: a[4], last: a[5] }))
+    .concat(SITES.map(s => ({ name: String(s.name), cat: s.kind, con: String(s.contract || '').replace(/^（委託なし）$/, ''), n: 0, state: s.state || '稼働中' })));
+}
+function mtAliases() { const o = {}; SITES.forEach(s => { const a = String(s.aliases || '').split(/[、,，｜|]/).map(x => x.trim()).filter(Boolean); if (a.length) o[s.name] = { name: s.name, list: (o[s.name] ? o[s.name].list : []).concat(a) }; }); return o; }
+function mtFind() {
+  const y = Number(TODAY.slice(0, 4)) - (Number(TODAY.slice(5, 7)) < 4 ? 1 : 0);
+  return window.NinkuCore.sameSites(mtList(), { aliases: mtAliases(), notSame: MT.data.notSame, since: (y - 1) + '-04-01', nearSince: y + '-04-01' });
+}
+let MG = {};   // 画面に出ている組（番号 → 組）
+function mtCard(g, hand) {
+  MG[g.id] = g; const done = MT.res[g.id];
+  if (done) return '<div class="card"><div class="memo-box" style="background:var(--leaf-soft);border-color:#C9DACF">「' + esc(done.to) + '」にまとめました。' + (done.reports ? '日報 <b>' + done.reports + '</b>件を直しました。' : '現場の一覧を1つにしました。') + (done.others ? '段取り・残材処分などの記録も ' + done.others + 'か所直しました。' : '') + (done.warn ? '<br><span style="color:var(--danger)">' + esc(done.warn) + '</span>' : '') + '</div><button class="btn block sm" type="button" data-mt="undo" data-b="' + esc(done.batch) + '" style="margin-top:8px">↩ 元に戻す</button></div>';
+  const cons = new Set(g.items.map(e => e.con).filter(Boolean)).size, s = MT.sel[g.id] || (MT.sel[g.id] = { to: g.items[0].name, off: [], other: '' }), to = s.other.trim() || s.to, on = g.items.filter(e => !s.off.includes(e.name)), n = on.reduce((a, e) => a + e.n, 0), ok = on.some(e => e.name !== to) && (on.length > 1 || !!s.other.trim());
+  return '<div class="card" data-gid="' + esc(g.id) + '">' + g.items.map((e, i) => {
+    const off = s.off.includes(e.name), keep = !off && !s.other.trim() && e.name === s.to;
+    return '<div class="mi' + (off ? ' off' : keep ? ' keep' : '') + '"><button type="button" class="pick" data-mt="pick" data-i="' + i + '" aria-pressed="' + keep + '"><span class="nm">' + esc(e.name) + '<small>' + esc([cons > 1 ? e.con : '', e.n ? '日報' + e.n + '件' : '日報なし', e.last ? (e.first === e.last ? e.last : '最後 ' + e.last) : '', e.state === '終了' ? '終了' : ''].filter(Boolean).join('・')) + '</small></span><span class="st">' + (off ? '外した' : keep ? '✓ 残す' : 'まとめる') + '</span></button>' +
+      '<button type="button" class="x" data-mt="off" data-i="' + i + '">' + (off ? '入れる' : '外す') + '</button></div>';
+  }).join('') +
+    '<details class="mini"' + (s.other ? ' open' : '') + '><summary>この中にない名前にする</summary><input type="text" data-mt-other placeholder="正しい名前を入れる" value="' + esc(s.other) + '"></details>' +
+    '<button class="btn primary block" type="button" data-mt="go"' + (ok ? '' : ' disabled') + '>「' + esc(to.replace(/\s+/g, ' ')) + '」にまとめる（日報' + n + '件）</button>' +
+    '<button class="btn block sm" type="button" data-mt="' + (hand ? 'handClear' : 'not') + '" style="margin-top:8px">' + (hand ? '選び直す' : '別の現場なので、まとめない') + '</button></div>';
+}
+function drawMatome() {
+  const box = $('mtBody'), top = '<h2>同じ現場をまとめる</h2>';
+  if (!MT.data || (!SITES.length && !LOADED)) { box.innerHTML = top + (MT.err ? '<div class="empty">' + esc(MT.err) + '</div><button class="btn block" type="button" data-mt="retry">もう一度読み込む</button>' : '<div class="empty">日報から、書き方がちがう名前を探しています…</div>'); return; }
+  MG = {}; const f = mtFind(), keepDone = (list, k) => list.concat(Object.keys(MT.res).filter(id => MT.res[id].k === k && !list.some(g => g.id === id)).map(id => ({ id, items: [], last: '' }))), same = keepDone(f.same, 'same'), near = keepDone(f.near, 'near');
+  const hand = MT.hand.length ? [{ id: 'hand', items: MT.hand }] : [];
+  box.innerHTML = top +
+    mtFold('how', 'まとめるとどうなるか', '<div style="font-size:14px">・日報の人工や件数が、残した名前で1つに集計されます。<br>・日報のほか、段取り・残材処分・工事写真などの現場名も同じ名前に直ります。<br>・まとめた書き方は「別名」に入ります。次にその書き方で足されても、残した名前になります。<br>・いつでも元に戻せます（下の「まとめた履歴」）。</div>', false) +
+    (same.length ? '<div class="sec">書き方だけがちがう名前（' + f.same.length + '組）</div><p class="hint" style="margin:0 0 8px">残す名前を押してから、緑のボタンでまとめます。ちがう現場がまざっていたら「外す」を押します。</p>' + same.map(g => mtCard(g)).join('') : '<div class="card"><div class="empty">書き方だけがちがう名前は、ありません</div></div>') +
+    (near.length ? mtFold('near', 'もしかすると同じ現場（' + f.near.length + '組）', '<p class="hint" style="margin:0 0 10px">打ちまちがいや、書き足しかもしれない名前です。</p>' + near.map(g => mtCard(g)).join(''), false) : '') +
+    mtFold('hand', '自分で選んでまとめる', '<input type="search" id="mtQ" placeholder="現場名で探す" value="' + esc(MT.q) + '"><div id="mtHits" style="margin:8px 0"></div>' + hand.map(g => mtCard(g, true)).join('') + (MT.res.hand ? mtCard({ id: 'hand', items: [] }, true) : ''), false) +
+    ((MT.data.done || []).length ? mtFold('log', 'まとめた履歴', MT.data.done.map(d => '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>' + esc(d.from) + '</b> → <b>' + esc(d.to) + '</b><div class="hint" style="margin:0">' + esc(d.at.slice(0, 16)) + '・' + esc(d.by) + '・日報' + d.n + '件</div>' + (d.undone ? '<span class="tag">元に戻した</span>' : '<button class="btn sm" type="button" data-mt="undo" data-b="' + esc(d.batch) + '" style="margin-top:6px">↩ 元に戻す</button>') + '</div>').join(''), false) : '');
+  mtHits();
+}
+function mtHits() {
+  const el = $('mtHits'); if (!el) return; const q = norm(MT.q); if (!q) { el.innerHTML = '<p class="hint">まとめたい現場を2つ以上選びます。</p>'; return; }
+  const by = {}, al = window.NinkuCore.resolver([], mtAliases());
+  mtList().forEach(x => { const nm = al.site(x.name), e = by[nm] || (by[nm] = { name: nm, names: [], n: 0, last: '', first: '', con: '', state: '' }); if (!e.names.includes(x.name)) e.names.push(x.name); e.n += x.n; if ((x.last || '') > e.last) e.last = x.last; if (x.first && (!e.first || x.first < e.first)) e.first = x.first; e.con = x.con || e.con; e.state = x.state || e.state; });
+  MT.hits = Object.values(by).filter(e => e.names.concat(e.name).some(n => norm(n).includes(q)) && !MT.hand.some(h => h.name === e.name)).sort((a, b) => a.last < b.last ? 1 : -1).slice(0, 12);
+  el.innerHTML = MT.hits.length ? MT.hits.map((e, i) => '<button type="button" class="site" data-mt="add" data-i="' + i + '"><div class="nm">＋ ' + esc(e.name) + '</div><div class="sub">' + esc([e.con, e.n ? '日報' + e.n + '件' : '日報なし', e.last ? '最後 ' + e.last : ''].filter(Boolean).join('・')) + '</div></button>').join('') : '<div class="empty">' + (MT.hand.length ? 'ほかに' : '') + '当てはまる現場がありません</div>';
+}
+async function zaizaiSites(names) {   // 残材処分の記録のうち、この現場名が入っている一台ずつ
+  const d = await getJSON(ZAIZAI_URL + '?action=list', 40000), all = d.records || [], g = {}, hit = new Set(all.filter(r => r.denpyo && names.includes(String(r.site || '').trim())).map(r => r.denpyo));
+  all.forEach(r => { if (hit.has(r.denpyo)) (g[r.denpyo] = g[r.denpyo] || []).push(r); }); return g;
+}
+async function zaizaiPut(rows, k, change) {   // 一台の全部の行を送る（行が欠けると消えてしまうため）。change(現場名, 何行目) が新しい名前を返した行だけ直す
+  const m = [], out = rows.slice().sort((a, b) => (Number(a.rid) || 0) - (Number(b.rid) || 0)).map((r, i) => { const o = {}; ZZ_ROW_KEYS.forEach(f => { o[f] = r[f] == null ? '' : r[f]; }); o.date = ymdOf(r.date); const nv = change(String(o.site || '').trim(), i); if (nv != null) { m.push([i, String(o.site || '')]); o.site = nv; } return o; });
+  if (!m.length) return null; const r = await postJSON(ZAIZAI_URL, { mode: 'update', denpyo: k, editor: me() || '親方', rows: out }); return r && r.ok ? { k, m } : false;
+}
+async function mtCalendar(dates, only) {   // 「日報実績」カレンダーの予定も、その日その現場だけ合わせる（できなくても、まとめた結果は変わらない）
+  const by = {}; dates.forEach(x => { (by[x.date] = by[x.date] || new Set()).add(x.site); }); const ds = Object.keys(by).sort();
+  for (let i = 0; i < ds.length; i += 12) { const d = ds.slice(i, i + 12), gone = d.flatMap(k => [...by[k]].map(s => ({ date: k, site: s }))).slice(0, 30); try { await postJSON(GAS_URL, { app: 'ninku', mode: 'calSync', dates: d, gone, only }); } catch (e) { } }
+}
+const spin = (b, t) => { b.disabled = true; b.innerHTML = '<span class="loading"></span> ' + t; };
+async function mtRun(g, b) {
+  const s = MT.sel[g.id], to = (s.other.trim() || s.to), names = [...new Set(g.items.filter(e => !s.off.includes(e.name)).flatMap(e => [e.name].concat(e.names || [])))].filter(n => n !== to);
+  if (MT.busy || !names.length) return; MT.busy = true; spin(b, 'まとめています…（30秒ほど）');
+  try {
+    const r = await mtPost({ mode: 'siteMerge', names, to }), kind = b.closest('[data-fd="hand"]') ? 'hand' : b.closest('[data-fd="near"]') ? 'near' : 'same'; let warn = '', zz = 0;
+    try {
+      const zg = await zaizaiSites(names), ks = Object.keys(zg), done = []; let miss = 0;
+      for (let i = 0; i < ks.length; i++) { spin(b, '残材処分を直しています ' + (i + 1) + '/' + ks.length); let x = false; try { x = await zaizaiPut(zg[ks[i]], ks[i], n => names.includes(n) ? to : null); } catch (e) { } if (x) done.push(x); else miss++; }
+      if (done.length) await mtPost({ mode: 'siteMergeZaizai', batch: r.batch, from: names.join('、'), to, items: done });
+      zz = done.length; if (miss) warn = '残材処分の ' + miss + '台は直せませんでした。「残材処分」で現場を選び直してください。';
+    } catch (e) { warn = '残材処分の記録は読めませんでした。前の書き方が残っていれば「残材処分」で直してください。'; }
+    MT.res[g.id] = { batch: r.batch, to, reports: r.reports, others: r.others + zz, warn, k: kind }; if (kind === 'hand') MT.hand = [];
+    delete MT.sel[g.id]; mtCalendar(r.dates || [], [to]); await Promise.all([load(), loadMatome()]);
+  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; drawMatome(); }
+}
+async function mtUndo(batch, b) {
+  if (MT.busy) return; MT.busy = true; spin(b, '元に戻しています…');
+  try {
+    const r = await mtPost({ mode: 'siteMergeUndo', batch }); let miss = r.lost || 0;
+    if ((r.zaizai || []).length) { const zg = await zaizaiSites([r.to]).catch(() => ({})); for (const x of r.zaizai) { const was = {}; x.m.forEach(q => { was[q[0]] = q[1]; }); let ok = false; try { ok = zg[x.k] && await zaizaiPut(zg[x.k], x.k, (n, i) => n === r.to && was[i] != null ? was[i] : null); } catch (e) { } if (!ok) miss++; } }
+    Object.keys(MT.res).forEach(k => { if (MT.res[k].batch === batch) delete MT.res[k]; });
+    mtCalendar((r.dates || []).map(x => ({ date: x.date, site: r.to })), [...new Set((r.dates || []).map(x => x.back))].concat(r.to));
+    toast(miss ? '元に戻しました（あとから直された ' + miss + 'か所は、そのままです）' : '元に戻しました'); await Promise.all([load(), loadMatome()]);
+  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; drawMatome(); }
+}
+$('matomeBtn').addEventListener('click', () => openMatome(true));
+$('mtBody').addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.fd; if (id) { const o = mtOpen(); o[id] = e.target.open; lsSet('note_mt_open', o); } }, true);
+$('mtBody').addEventListener('input', e => {
+  if (e.target.id === 'mtQ') { MT.q = e.target.value; mtHits(); return; }
+  if (e.target.matches('[data-mt-other]')) { const c = e.target.closest('[data-gid]'), g = MG[c.dataset.gid], s = MT.sel[g.id]; s.other = e.target.value; const to = s.other.trim() || s.to, on = g.items.filter(x => !s.off.includes(x.name)), b = c.querySelector('[data-mt="go"]'); b.textContent = '「' + to + '」にまとめる（日報' + on.reduce((a, x) => a + x.n, 0) + '件）'; b.disabled = !on.some(x => x.name !== to);
+    c.querySelectorAll('.mi').forEach((el, i) => { const x = g.items[i], off = s.off.includes(x.name), k = !off && !s.other.trim() && x.name === s.to; el.classList.toggle('keep', k); el.querySelector('.st').textContent = off ? '外した' : k ? '✓ 残す' : 'まとめる'; }); }
+});
+$('mtBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mt]'); if (!b || b.disabled) return; const act = b.dataset.mt, c = b.closest('[data-gid]'), g = c && MG[c.dataset.gid], s = g && MT.sel[g.id];
+  if (MT.busy) return;
+  if (act === 'retry') { MT.err = ''; drawMatome(); return loadMatome(); }
+  if (act === 'pick') { const n = g.items[+b.dataset.i].name; s.to = n; s.other = ''; s.off = s.off.filter(x => x !== n); return drawMatome(); }
+  if (act === 'off') { const n = g.items[+b.dataset.i].name; if (s.off.includes(n)) s.off = s.off.filter(x => x !== n); else { s.off.push(n); if (s.to === n) { const x = g.items.find(q => !s.off.includes(q.name)); if (x) s.to = x.name; } } return drawMatome(); }
+  if (act === 'add') { MT.hand.push(MT.hits[+b.dataset.i]); delete MT.sel.hand; delete MT.res.hand; return drawMatome(); }
+  if (act === 'handClear') { MT.hand = []; delete MT.sel.hand; return drawMatome(); }
+  if (act === 'go') return mtRun(g, b);
+  if (act === 'undo') return mtUndo(b.dataset.b, b);
+  if (act === 'not') {
+    const names = g.items.map(x => x.name); spin(b, '覚えています…');
+    try { const r = await mtPost({ mode: 'siteNot', names }); MT.data.notSame = r.notSame; drawMatome(); toastUndo('別の現場として覚えました', async () => { try { const q = await mtPost({ mode: 'siteNot', names, undo: 1 }); MT.data.notSame = q.notSame; drawMatome(); } catch (x) { toast(jaMsg(x)); } }); } catch (x) { toast(jaMsg(x)); drawMatome(); }
+  }
+});
+function toastUndo(m, fn) { const t = $('toast'); t.innerHTML = esc(m) + ' <button type="button" style="font:inherit;font-weight:700;color:#FFD9A0;background:none;border:0;padding:4px 6px;cursor:pointer;pointer-events:auto">元に戻す</button>'; t.classList.add('show'); clearTimeout(toast._t); t.querySelector('button').onclick = () => { t.classList.remove('show'); t.textContent = ''; fn(); }; toast._t = setTimeout(() => { t.classList.remove('show'); t.textContent = ''; }, 9000); }
+
 $('meBtn').addEventListener('click', () => chooseName());
 
 (function init() {
   if (me()) $('meBtn').textContent = '👤 ' + me();
   const c = lsGet(LS.cache, null); if (c) { SITES = c.SITES || []; CAUTIONS = c.CAUTIONS || []; ADMINS = c.ADMINS || ADMINS; }
-  const want = new URLSearchParams(location.search).get('site');
+  const qs = new URLSearchParams(location.search), want = qs.get('site');
   if (want) { const s = findSite(want); if (s) CUR = s; }
-  render();
-  load().then(() => { if (want && !CUR) { const s = findSite(want); if (s) openSite(s.id); else toast('「' + want + '」は現場ノートに見つかりませんでした'); } });
+  render(); if (qs.get('matome') && canMerge()) openMatome(false);
+  load().then(() => { if (qs.get('matome')) { if (!MT.on) openMatome(false); else drawMatome(); } if (want && !CUR) { const s = findSite(want); if (s) openSite(s.id); else toast('「' + want + '」は現場ノートに見つかりませんでした'); } });
   fetchStaff();
   shijiCount();
 })();

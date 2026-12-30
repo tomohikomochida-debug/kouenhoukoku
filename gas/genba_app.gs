@@ -65,7 +65,8 @@ var SHEETS = {
   todos:     { name: 'やること',     head: ['todoId', 'owner', 'cat', 'title', 'site', 'due', 'dueText', 'time', 'amount', 'who', 'note', 'state', 'src', 'srcText', 'eventId', 'eventDate', 'files', 'history', 'doneAt', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 要点まとめの「やること」。files・history は JSON
   aiRoutes:  { name: 'AIの使い分け', head: ['用途', '何に使うか', 'モデル', '1日の上限', 'メモ'] },   // モデル欄を書き換えると、その用途のAIが切り替わる（AI窓口）
   aiLog:     { name: 'AIの利用記録', head: ['日時', '用途', 'モデル', '使った人', '読んだ量', '書いた量', '概算円', '秒', '結果'] },   // AI窓口が1回ずつ残す
-  renameLog: { name: '委託名のまとめ履歴', head: ['batch', 'at', 'by', 'from', 'to', 'kind', 'ss', 'sheet', 'row', 'col', 'old', 'new'] },   // 委託名をまとめたときに書きかえた所（元に戻す用）。kind：cell／folder／file／zaizai
+  renameLog: { name: '委託名のまとめ履歴', head: ['batch', 'at', 'by', 'from', 'to', 'kind', 'ss', 'sheet', 'row', 'col', 'old', 'new'] },   // 委託名・現場名をまとめたときに書きかえた所（元に戻す用）。kind：cell／folder／file／zaizai、現場名は sitecell／siterow／sitezaizai（row＝その行の1列目の値@行の番号、col＝見出し）
+  siteNot:   { name: '別の現場', head: ['key', 'by', 'at'] },   // 名前は似ているが別の現場、と決めた組（key＝2つの名前を | でつないだもの）。「同じ現場をまとめる」の候補に出さない
   zaizaiOrders: { name: '残材処分の指示番号', head: ['key', 'site', 'order', 'contract', 'by', 'at'] },   // 残材処分の記録（一台＝key）の公共の現場ごとの指示番号。記録そのものは残材処分のGAS
   yudo:      { name: '交通誘導員', head: ['id', 'date', 'company', 'kind', 'count', 'start', 'end', 'contract', 'routes', 'place', 'ticketSite', 'names', 'memo', 'fileId', 'mime', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 警備会社の伝票1枚＝1行。kind：A（有資格者）／B。routes：[{site,order}]（路線名・指示番号、JSON）。伝票の画像は「社内アプリ ＞ 交通誘導員の伝票」
   shiji:     { name: '指示書', head: ['id', 'contract', 'fy', 'no', 'park', 'code', 'addr', 'date', 'item', 'target', 'boss', 'pdfId', 'pdfName', 'state', 'stateBy', 'stateAt', 'memo', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 施工指示書1枚＝1行（案件アプリ）。no＝指示の回（数字）。state：''（作業中）／確認待ち／直してほしい／提出済／削除。PDFは「社内アプリ ＞ 指示書」
@@ -664,6 +665,11 @@ function doPost(e) {
       case 'note:saveSite':      return withLock_(function () { return saveSite_(b.site, b.by); });
       case 'note:importBukken':  return withLock_(function () { return importBukken_(b.by); });
       case 'note:renameContract': return withLock_(function () { return renameContract_(b); });
+      case 'note:siteNames':     return out_(siteNames_(b));
+      case 'note:siteMerge':     return withLock_(function () { return siteMerge_(b); });
+      case 'note:siteMergeUndo': return withLock_(function () { return siteMergeUndo_(b); });
+      case 'note:siteMergeZaizai': return withLock_(function () { return siteMergeZaizai_(b); });
+      case 'note:siteNot':       return withLock_(function () { return siteNot_(b); });
       case 'note:saveCaution':   return withLock_(function () { return saveCaution_(b.caution, b.image, b.by); });
       case 'note:deleteCaution': return withLock_(function () { return upsert_('cautions', 'cautionId', 'K', { cautionId: b.cautionId, state: '削除', updatedBy: b.by, updatedAt: now_() }, b.by); });
       /* 現場調査 */
@@ -5114,6 +5120,194 @@ function renameUndo_(batch, by) {
 }
 
 /* ================================================================
+ *  同じ現場をまとめる（現場ノート）：書き方がちがう同じ現場（漢字ちがい、「第3」と「第三」など）を、1つの名前にそろえる
+ *  ・日報（アーカイブも）・段取り・道具の持ち出し・注意点・やること・工事写真などの現場名を、残す名前に書きかえる
+ *  ・現場マスタは残す1行だけにし、ほかの書き方は「別名」に入れる。次に同じ書き方で足されても、残した名前になる
+ *  ・残材処分の記録（別のGAS）は画面の側で直し、直した所を siteMergeZaizai で履歴に残す
+ *  ・元に戻すときは、行の番号だけでなく1列目の値（日報なら record_id）も合わせて探す。日報は上に足されるので、番号だけだとずれるため
+ *  ・できるのは、親方と事務担当（タイムカードのログインで確かめる）
+ * ================================================================ */
+var JISSEKI_SINCE = '2026-07-01';   // 「日報実績」カレンダーは、これより前の予定をそのままにする
+var SITE_REFS = {   // 現場を書いている列。name＝現場名、id＝現場ID、ids＝IDを , でつないだもの、scope＝S|現場ID…、routes＝[{site,order}]
+  toolLog: { site: 'name' }, outs: { site: 'name' }, cards: { site: 'name' }, memos: { site: 'name' }, todos: { site: 'name' }, zaizaiOrders: { site: 'name' }, yudo: { routes: 'routes' },
+  cautions: { siteId: 'id', site: 'name' }, shashinItems: { siteId: 'id' }, shashinZumen: { siteId: 'id' }, shashinInfo: { key: 'scope', siteId: 'id' }, shashinKai: { scope: 'scope', sites: 'ids' }, shashinPhotos: { siteId: 'id', site: 'name' }, ninkuJobs: { site: 'name' }
+};
+function siteMergeWho_(b) {
+  if (isAdmin_(b.by)) return String(b.by).trim();
+  if (b.token) { try { var me = jkMe_(b.token); if (me.role === 'boss' || me.role === 'office') return me.disp; } catch (e) {} }
+  return '';
+}
+var SITE_MERGE_NG = '現場をまとめられるのは、親方と事務担当だけです。事務担当は、先にタイムカードでログインしてください';
+function siteRowId_(v) { return v instanceof Date ? 'd' + v.getTime() : String(v == null ? '' : v); }
+function siteAliasList_(s) { return String(s || '').split(/[｜|、,，]/).map(function (x) { return x.trim(); }).filter(String); }
+function siteNotKeys_() { try { return rows_('siteNot').map(function (r) { return String(r.key); }); } catch (e) { return []; } }
+/* 日報に出てくる現場名の一覧 [名前, 種類, 委託, 件数, 最初の日, 最後の日] と、最近まとめた履歴 */
+function siteNames_(b) {
+  var ss = SpreadsheetApp.openById(prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID)), tz = ss.getSpreadsheetTimeZone() || TZ, by = {};
+  ['日報データ', '日報アーカイブ'].forEach(function (sn) {
+    var sh = ss.getSheetByName(sn); if (!sh || sh.getLastRow() < 2) return;
+    var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = ['日付', '種類', '委託', '現場名'].map(function (k) { return h.indexOf(k); });
+    if (c.some(function (x) { return x < 0; })) return;
+    var lo = Math.min.apply(null, c), hi = Math.max.apply(null, c), v = sh.getRange(2, lo + 1, sh.getLastRow() - 1, hi - lo + 1).getValues();
+    v.forEach(function (r) {
+      var n = String(r[c[3] - lo] || '').trim(), d = r[c[0] - lo]; if (!n) return;
+      d = d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10);
+      var o = by['_' + n] || (by['_' + n] = [n, '', '', 0, d, '']);
+      o[3]++; if (d && d < o[4]) o[4] = d; if (d >= o[5]) { o[5] = d; o[1] = String(r[c[1] - lo] || ''); o[2] = String(r[c[2] - lo] || '').replace(/^（委託なし）$/, ''); }
+    });
+  });
+  return { ok: true, names: Object.keys(by).map(function (k) { return by[k]; }), notSame: siteNotKeys_(), done: siteMergeDone_() };
+}
+function siteMergeDone_() {   // 最近まとめた分（新しい順に20回）
+  var by = {}, ks = [];
+  rows_('renameLog').forEach(function (r) {
+    if (String(r.kind).indexOf('site') !== 0) return;
+    var k = String(r.batch), o = by[k]; if (!o) { o = by[k] = { batch: k, at: String(r.at), by: String(r.by), from: String(r.from), to: String(r.to), n: 0, undone: false }; ks.push(k); }
+    if (r.kind === 'siteundone') o.undone = true; else if (r.kind === 'sitecell' && /^日報(データ|アーカイブ)$/.test(r.sheet)) o.n++;
+  });
+  return ks.slice(-20).reverse().map(function (k) { return by[k]; });
+}
+function siteColA1_(c) { var s = ''; for (c = c + 1; c > 0; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + (c - 1) % 26) + s; return s; }
+function siteWrite_(sh, list) {   // list：[{r,c,v}]（0始まり）。同じ値はまとめて書く
+  var g = {}; list.forEach(function (x) { var k = x.c + '|' + x.v; (g[k] = g[k] || { v: x.v, a: [] }).a.push(siteColA1_(x.c) + (x.r + 1)); });
+  Object.keys(g).forEach(function (k) { for (var i = 0; i < g[k].a.length; i += 200) sh.getRangeList(g[k].a.slice(i, i + 200)).setValue(typeof g[k].v === 'string' ? cell_(g[k].v) : g[k].v); });
+}
+function siteMerge_(b) {
+  var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
+  var to = String(b.to || '').trim(), is = {}, froms = [];
+  (b.names || []).forEach(function (n) { n = String(n || '').trim(); if (n && n !== to && !is['_' + n]) { is['_' + n] = 1; froms.push(n); } });
+  if (!to || !froms.length) return { ok: false, error: '残す名前と、まとめる名前を選んでください' };
+  if (/[｜|、,，]/.test(to)) return { ok: false, error: '残す名前に「、」や「|」は使えません' };
+  var batch = 'G' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHHmmss'), at = now_(), log = [], fromT = froms.join('、'), idMap = {}, dates = [], n = { reports: 0, others: 0 };
+  var put = function (kind, ssId, sheet, id, col, old, nv) { log.push([batch, at, by, fromT, to, kind, ssId, sheet, id, col, old, nv]); };
+  var inSet = function (v) { return is['_' + String(v == null ? '' : v).trim()] === 1; };
+
+  /* 1. 現場マスタ：残す1行を決め、別名を足す */
+  var bookId = prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID), t = siteSheet_(), vals = t.sh.getDataRange().getValues(), col = siteCols_(t.head), hit = [], same = -1, i;
+  var rank = function (i) { var s = String(vals[i][col.state] || ''); return s === '終了' ? 2 : s === '仮登録' ? 1 : 0; };
+  for (i = 1; i < vals.length; i++) {
+    if (String(vals[i][col.name] || '').trim() === to) { if (same < 0 || rank(i) < rank(same)) same = i; }
+    else if (inSet(vals[i][col.name])) hit.push(i);
+  }
+  hit.sort(function (a, c) { return rank(a) - rank(c) || a - c; });
+  var keep = same >= 0 ? same : (hit.length ? hit.shift() : -1), keepId = keep < 0 ? '' : String(vals[keep][col.id]), dels = keep < 0 ? [] : hit;
+  if (keep >= 0) {
+    var w = [], setM = function (k, v) { if (col[k] == null || String(vals[keep][col[k]]) === String(v)) return; put('sitecell', bookId, SITE_SHEET, keepId + '@' + (keep + 1), t.head[col[k]], vals[keep][col[k]], v); vals[keep][col[k]] = v; w.push({ r: keep, c: col[k], v: v }); };
+    var al = siteAliasList_(vals[keep][col.aliases]).concat(froms), best = Math.min.apply(null, [keep].concat(dels).map(rank));
+    dels.forEach(function (d) { al = al.concat(siteAliasList_(vals[d][col.aliases])); });
+    al = al.filter(function (a, k) { return a !== to && !/[｜|、,，]/.test(a) && al.indexOf(a) === k; });
+    if (rank(keep) > best) setM('state', best ? '仮登録' : '稼働中');
+    setM('name', to); setM('aliases', al.join('、'));
+    ['start', 'address', 'company', 'contact', 'memo', 'lat', 'lng'].forEach(function (k) {   // 空いている欄は、まとめる方から写す
+      if (col[k] == null || String(vals[keep][col[k]] || '') !== '') return;
+      for (var q = 0; q < dels.length; q++) if (String(vals[dels[q]][col[k]] || '') !== '') { setM(k, vals[dels[q]][col[k]]); break; }
+    });
+    setM('updatedBy', by); setM('updatedAt', at);
+    siteWrite_(t.sh, w);
+    dels.slice().sort(function (a, c) { return c - a; }).forEach(function (d) {
+      var o = {}; t.head.forEach(function (h, c) { var v = vals[d][c]; o[h] = v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm') : v; });
+      put('siterow', bookId, SITE_SHEET, String(vals[d][col.id]), '', JSON.stringify(o), ''); idMap[String(vals[d][col.id])] = keepId;
+      t.sh.deleteRow(d + 1);
+    });
+  }
+
+  /* 2. 日報（日報データ・アーカイブ・削除済みなど、「現場名」の列がある表） */
+  var book = SpreadsheetApp.openById(bookId), tz = book.getSpreadsheetTimeZone() || TZ;
+  book.getSheets().forEach(function (sh) {
+    var name = sh.getName(); if (name.indexOf(SITE_SHEET) === 0 || sh.getLastRow() < 2) return;
+    var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = h.indexOf('現場名'), dc = h.indexOf('日付'); if (c < 0) return;
+    var last = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, last, 1).getValues(), w2 = [], ids = null, ds = null;
+    for (var r = 0; r < last; r++) {
+      if (!inSet(s[r][0])) continue;
+      if (!ids) { ids = sh.getRange(2, 1, last, 1).getValues(); ds = dc < 0 ? null : sh.getRange(2, dc + 1, last, 1).getValues(); }
+      put('sitecell', bookId, name, siteRowId_(ids[r][0]) + '@' + (r + 2), '現場名', s[r][0], to); w2.push({ r: r + 1, c: c, v: to });
+      if (name === '日報データ' && ds) { var d = ds[r][0]; d = d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); if (d >= JISSEKI_SINCE) dates.push({ date: d, site: String(s[r][0]).trim() }); }
+    }
+    siteWrite_(sh, w2); if (/^日報(データ|アーカイブ)$/.test(name)) n.reports += w2.length;
+    if (name === '日報データ' && w2.length) {   // 書いている間に、だれかの日報が上に足されて行がずれていたら、正しい行に直す
+      SpreadsheetApp.flush(); var want = {}, fix = [], m = sh.getLastRow() - 1, i2 = sh.getRange(2, 1, m, 1).getValues(), s2 = sh.getRange(2, c + 1, m, 1).getValues();
+      ids.forEach(function (x, k) { want['_' + siteRowId_(x[0])] = inSet(s[k][0]) ? to : s[k][0]; });
+      i2.forEach(function (x, k) { var e = want['_' + siteRowId_(x[0])]; if (e != null && String(e) !== String(s2[k][0])) fix.push({ r: k + 1, c: c, v: e }); });
+      siteWrite_(sh, fix);
+    }
+  });
+
+  /* 3. 社内アプリの記録 */
+  Object.keys(SITE_REFS).forEach(function (key) {
+    try {
+      var def = SHEETS[key], sh = sh_(key), v = sh.getDataRange().getValues(), ssId = sh.getParent().getId(), w3 = [], keys = {};
+      for (var r = 1; r < v.length; r++) keys[String(v[r][0])] = 1;
+      for (r = 1; r < v.length; r++) {
+        var skip = false;
+        Object.keys(SITE_REFS[key]).forEach(function (h) {
+          var c = def.head.indexOf(h), old = v[r][c], nv = skip ? null : siteRefNew_(SITE_REFS[key][h], old, inSet, to, idMap); if (nv == null) return;
+          if (c === 0) { if (keys[nv]) { skip = true; return; } keys[nv] = 1; }   // 残す方にもう同じ記録がある（工事写真の案件情報）：そちらを使い、これは触らない
+          v[r][c] = nv; put('sitecell', ssId, def.name, siteRowId_(v[r][0]) + '@' + (r + 1), h, old, nv); w3.push({ r: r, c: c, v: nv });
+        });
+      }
+      siteWrite_(sh, w3); n.others += w3.length;
+    } catch (e) { Logger.log('現場をまとめる：' + key + '：' + e); }
+  });
+  siteLogAdd_(log); siteMergeClear_();
+  return { ok: true, batch: batch, to: to, reports: n.reports, others: n.others, rows: dels.length, inMaster: keep >= 0, dates: dates };
+}
+function siteRefNew_(type, v, inSet, to, idMap) {   // 書きかえるときだけ新しい値を返す
+  var s = String(v == null ? '' : v); if (!s) return null;
+  if (type === 'name') return inSet(s) ? to : null;
+  if (type === 'id') return idMap[s] || null;
+  if (type === 'ids') { var a = s.split(','), b = a.map(function (x) { return idMap[x.trim()] || x; }).filter(function (x, i, l) { return l.indexOf(x) === i; }).join(','); return b === s ? null : b; }
+  if (type === 'scope') { var m = s.match(/^S\|([^|]+)([\s\S]*)$/); return m && idMap[m[1]] ? 'S|' + idMap[m[1]] + m[2] : null; }
+  if (type === 'routes') { try { var hit = false, j = JSON.parse(s); if (!Array.isArray(j)) return null; j.forEach(function (x) { if (x && inSet(x.site)) { x.site = to; hit = true; } }); return hit ? JSON.stringify(j) : null; } catch (e) { return null; } }
+  return null;
+}
+function siteLogAdd_(rows) {
+  if (!rows.length) return; var s = sh_('renameLog');
+  s.getRange(s.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows.map(function (x) { return x.map(function (v) { return typeof v === 'string' ? cell_(v) : v; }); }));
+}
+function siteMergeClear_() { siteBriefClear_(); try { CacheService.getScriptCache().remove('jk_apps'); } catch (e) {} }
+function siteMergeZaizai_(b) {   // 画面の側で直した残材処分の一台ずつを、履歴に残す。items：[{k, m:[[何行目, 前の名前]…]}]
+  var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
+  var at = now_(); siteLogAdd_((b.items || []).map(function (x) { return [String(b.batch), at, by, String(b.from || ''), String(b.to || ''), 'sitezaizai', '', '', String(x.k), '', JSON.stringify(x), '']; }));
+  return { ok: true };
+}
+function siteMergeUndo_(b) {
+  var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
+  var all = rows_('renameLog'), rows = all.filter(function (x) { return String(x.batch) === String(b.batch) && String(x.kind).indexOf('site') === 0; });
+  if (!rows.length) return { ok: false, error: '元に戻す記録が見つかりません' };
+  if (rows.some(function (x) { return x.kind === 'siteundone'; })) return { ok: false, error: 'もう元に戻してあります' };
+  var to = String(rows[0].to), from = String(rows[0].from), sheets = {}, zaizai = [], dates = [], n = 0, lost = 0;
+  var open = function (x) {
+    var k = x.ss + '|' + x.sheet; if (sheets[k]) return sheets[k];
+    var sh = SpreadsheetApp.openById(x.ss).getSheetByName(x.sheet), v = sh.getDataRange().getValues();
+    return (sheets[k] = { sh: sh, v: v, h: v[0].map(String), w: [], tz: sh.getParent().getSpreadsheetTimeZone() || TZ });
+  };
+  rows.slice().reverse().forEach(function (x) {   // 書きかえたのと逆の順に戻す
+    try {
+      if (x.kind === 'sitezaizai') { zaizai.push(JSON.parse(x.old)); return; }
+      var s = open(x), c = s.h.indexOf(String(x.col)), r;
+      if (x.kind === 'siterow') { var o = JSON.parse(x.old); if (s.v.some(function (q) { return String(q[0]) === String(x.row); })) return; s.sh.appendRow(s.h.map(function (h) { return typeof o[h] === 'string' ? cell_(o[h]) : (o[h] == null ? '' : o[h]); })); n++; return; }
+      var id = String(x.row).replace(/@\d+$/, ''), was = Number((String(x.row).match(/@(\d+)$/) || [])[1]) - 1, isIt = function (r) { return s.v[r] && siteRowId_(s.v[r][0]) === id && siteCellT_(s.v[r][c]) === siteCellT_(x['new']); };
+      r = was; if (!isIt(r)) for (r = 1; r < s.v.length; r++) if (isIt(r)) break;   // まず同じ行を見て、ずれていたら1列目の値で探す
+      if (r >= s.v.length) { lost++; return; }   // そのあと手で直された所は、そのままにする
+      s.v[r][c] = x.old; s.w.push({ r: r, c: c, v: x.old }); n++;
+      if (x.sheet === '日報データ') { var dc = s.h.indexOf('日付'), d = dc < 0 ? '' : s.v[r][dc]; d = d instanceof Date ? Utilities.formatDate(d, s.tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); if (d >= JISSEKI_SINCE) dates.push({ date: d, site: to, back: String(x.old).trim() }); }
+    } catch (e) { lost++; }
+  });
+  Object.keys(sheets).forEach(function (k) { siteWrite_(sheets[k].sh, sheets[k].w); });
+  siteLogAdd_([[String(b.batch), now_(), by, from, to, 'siteundone', '', '', '', '', '', '']]); siteMergeClear_();
+  return { ok: true, n: n, lost: lost, from: from, to: to, zaizai: zaizai, dates: dates };
+}
+function siteCellT_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm') : String(v == null ? '' : v); }
+function siteNot_(b) {   // 名前は似ているが別の現場。names のすべての組を覚える（undo で消す）
+  var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
+  var ns = (b.names || []).map(function (x) { return String(x).trim(); }).filter(String).slice(0, 12).sort(), ks = [], s = sh_('siteNot'), v = s.getDataRange().getValues(), at = now_();
+  ns.forEach(function (x, i) { ns.slice(i + 1).forEach(function (y) { ks.push(x + '|' + y); }); });
+  if (b.undo) { for (var i = v.length - 1; i >= 1; i--) if (ks.indexOf(String(v[i][0])) >= 0) s.deleteRow(i + 1); }
+  else { var had = {}; v.forEach(function (r) { had[String(r[0])] = 1; }); ks.filter(function (k) { return !had[k]; }).forEach(function (k) { s.appendRow([k, by, at]); }); }
+  return { ok: true, notSame: siteNotKeys_() };
+}
+
+/* ================================================================
  *  案件（指示書）：公共の委託で届いた施工指示書を1枚＝1行で登録し、
  *  その指示の「報告書（公園報告）・写真（工事写真）・処分伝票（残材処分）・交通誘導員」を
  *  委託名＋指示番号で自動で集めて、未提出が分かるようにする。
@@ -5331,8 +5525,8 @@ var NINKU_KEEP = ['g', 'site', 'other', 'hide', 'by', 'at'];   // BOARDを読み
 function ninkuPost_(b) {
   try {
     var m = String(b.mode || '');
-    if (m === 'kinds') return { ok: true, kinds: ninkuKinds_(), aliases: ninkuAliases_() };
-    if (m === 'calSync') return jissekiSync_(b.dates, !!b.dry, { full: true, sweep: !b.dry, gone: b.gone });   // 日報を送った・直した・消したすぐあとに、日報アプリが呼ぶ（金額は関係ないのでログインなし）
+    if (m === 'kinds') return { ok: true, kinds: ninkuKinds_(), aliases: ninkuAliases_(), notSame: siteNotKeys_() };
+    if (m === 'calSync') return jissekiSync_(b.dates, !!b.dry, { full: true, sweep: !b.dry && !b.only, gone: b.gone, only: b.only });   // 日報を送った・直した・消したすぐあとに、日報アプリが呼ぶ（金額は関係ないのでログインなし）
     var me = jkMe_(b.token);
     if (me.role !== 'boss' && me.role !== 'office') return { ok: false, error: '親方と事務担当だけが使えます', code: 'role' };
     switch (m) {
@@ -5466,7 +5660,7 @@ function jissekiRows_(want) {
   });
   return out;
 }
-/* opt.full＝足りない予定を作り、全員が日報を書いた日の数字も合わせる（日報アプリから呼ばれたとき）。opt.sweep＝直近7日分も見直す。opt.gone＝[{date,site}] 直した・消した日報の、前の日付と現場 */
+/* opt.full＝足りない予定を作り、全員が日報を書いた日の数字も合わせる（日報アプリから呼ばれたとき）。opt.sweep＝直近7日分も見直す。opt.gone＝[{date,site}] 直した・消した日報の、前の日付と現場。opt.only＝[現場名] その現場の予定だけ（現場をまとめたとき） */
 function jissekiSync_(dates, dry, opt) {
   opt = opt || {};
   var ok = /^\d{4}-\d\d-\d\d$/, asked = {}, want = {}, gone = {}, ds, key = function (d, s) { return d + '|' + String(s || '').replace(/\s+/g, ' ').trim(); };
@@ -5482,6 +5676,7 @@ function jissekiSync_(dates, dry, opt) {
 }
 function jissekiRun_(cal, ds, asked, want, gone, dry, opt, key) {
   // 予定は現場名の書き方ごとに分かれているので、まず同じ書き方で当てる。空白などが違うだけで、ほかに似た名前がないときだけ、ゆるく当てる
+  var only = null; if (Array.isArray(opt.only)) { only = {}; opt.only.forEach(function (n) { only[String(n).trim()] = 1; }); }
   var recs = jissekiRows_(want), sum = {}, loose = {}, r1 = function (n) { return String(Math.round(n * 10) / 10); };
   recs.forEach(function (r) {
     var k = key(r.date, r.site), o = sum[k]; if (!r.site) return;
@@ -5507,6 +5702,7 @@ function jissekiRun_(cal, ds, asked, want, gone, dry, opt, key) {
       if (gone[e.k] && !sum[e.k] && /^総人工：/.test(desc)) { removed.push({ date: e.d, site: m[1] }); if (!dry) ev.deleteEvent(); }
       return;
     }
+    if (only && !only[String(o.site).trim()]) return;
     checked++;
     var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・'), n = r1(o.n), was = desc.match(/総人工：([\d.]+)/);
     if (!(opt.full && was) && !add && desc.indexOf('日報なしの人：') < 0) return;
@@ -5524,7 +5720,7 @@ function jissekiRun_(cal, ds, asked, want, gone, dry, opt, key) {
     if (opt.full) jissekiTag_(ev, o);
   });
   if (opt.full) Object.keys(sum).forEach(function (k) {
-    var o = sum[k]; if (o.e || !(o.n > 0 || o.mem.length)) return;
+    var o = sum[k]; if (o.e || !(o.n > 0 || o.mem.length) || (only && !only[String(o.site).trim()])) return;
     if (!asked[o.date] && Date.now() - o.at < 180000) return;   // 送ったばかりの日報は、送った人の分として別に呼ばれるので待つ
     var add = Object.keys(o.add).map(function (a) { return a + o.add[a]; }).join('・'), n = r1(o.n);
     created.push({ date: o.date, site: o.site, to: n }); if (dry) return;

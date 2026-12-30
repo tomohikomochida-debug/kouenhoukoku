@@ -172,6 +172,9 @@ details.fd>.in{padding:0 16px 14px}
 .stb td:first-child{text-align:left;font-size:13px;font-weight:700;line-height:1.3;padding:9px 6px 9px 0;overflow-wrap:anywhere}
 .stb td div{border-radius:6px;padding:6px 0;line-height:1.2}.stb td small{display:block;white-space:nowrap;letter-spacing:-.02em;font-size:10px;color:var(--bark);font-weight:600}
 .stb td:last-child{font-weight:800;color:var(--leaf)}.stb tr{cursor:pointer}.stb tfoot td{border-top:2px solid var(--leaf);font-weight:800;padding:9px 2px}.stb tfoot tr{cursor:default}
+/* 書き方がちがう同じ現場の知らせ */
+.same{display:flex;align-items:center;gap:10px;background:var(--oneSoft);border:1px solid var(--one);border-radius:10px;padding:11px 14px;margin:14px 0;color:var(--ink);text-decoration:none;font-size:14px}
+.same span{flex:1;min-width:0}.same small{display:block;color:var(--bark);font-size:12px;overflow-wrap:anywhere}.same i{flex:none;font-style:normal;font-weight:700;color:#8A5218}
 /* 現場の中 */
 .gp-h{display:flex;align-items:center;gap:10px;margin:0 0 12px}.gp-h button{flex:none;border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:700;cursor:pointer}
 .gp-h b{font-size:19px;color:var(--leaf);line-height:1.3;overflow-wrap:anywhere}
@@ -237,6 +240,7 @@ details.fd>.in{padding:0 16px 14px}
       <span id="pBox" hidden><input type="date" id="pFrom" aria-label="いつから"> 〜 <input type="date" id="pTo" aria-label="いつまで"></span>
     </div>
     <div class="seg" id="segRank" style="margin-top:14px"><button data-v="all">すべて</button><button data-v="teiki">定期</button><button data-v="tanpatsu">単発</button></div>
+    <div id="sameNote"></div>
     <div class="box"><h2 id="rankH">現場ごとの人工</h2><div id="rankList"></div></div>
     <div id="rankMore"></div>
   </div>
@@ -269,7 +273,7 @@ details.fd>.in{padding:0 16px 14px}
   <div id="gPage" hidden></div>
 </main>
 <div class="modal-bg" id="modalBg"><div class="modal-card"><button class="modal-x" id="modalX">×</button><div id="modalBody"></div></div></div>
-<script src="lib/ninku_core.js?v=1"></script>
+<script src="lib/ninku_core.js?v=2"></script>
 <script>
 const FALLBACK={"cur": [], "search": {}};
 const GAS_URL='https://script.google.com/macros/s/AKfycbz2iP9eN-79vKTgOvfY6_Vd9rJZ9IMuz4ILkrxE79Muqq0pvTZAAhBG3cMXpZV6ZU1-/exec';
@@ -689,8 +693,19 @@ const jaErr=(t,d)=>/[ぁ-んァ-ヶ一-龠]/.test(t||'')?t:d;
 const LG='<div class="lg"><span><i style="background:var(--leaf2)"></i>定期</span><span><i style="background:var(--one)"></i>単発</span></div>';
 const segSync=(id,v)=>$id(id).querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
 
+/* ---- 書き方がちがう同じ現場の知らせ（まとめるのは現場ノート。親方・事務担当の画面にだけ出す） ---- */
+const canMerge=()=>isBossMe()||[lsG('dandori_me',''),(()=>{ try{ return localStorage.getItem('nippou_author')||''; }catch(e){ return ''; } })()].includes('親方');
+function drawSame(){
+  const el=$id('sameNote'); if(!canMerge()||!KD.notSame){ el.innerHTML=''; return; }
+  const m={}; prevRecs.concat(cur).forEach(r=>{ const n=String(r.site||'').trim(); if(!n) return; const o=m[n]||(m[n]={name:n,cat:r.cat,con:r.con,n:0,first:r.date,last:''}); o.n++; if(r.date>=o.last){ o.last=r.date; o.cat=r.cat; o.con=r.con; } });
+  const g=NC.sameSites(Object.values(m),{aliases:KD.aliases,notSame:KD.notSame,since:(curFY-1)+'-04-01',near:false}).same; if(!g.length){ el.innerHTML=''; return; }
+  el.innerHTML=`<a class="same" href="genba_note.html?matome=1"><span><b>書き方がちがう同じ現場が${g.length}組</b><small>${esc(g[0].items.map(e=>e.name).join('・'))}${g.length>1?' ほか':''}</small></span><i>まとめる ›</i></a>`;
+}
+addEventListener('pageshow',e=>{ if(e.persisted) location.reload(); });   // 現場ノートでまとめて戻ってきたら、読み直す
+
 /* ---- 現場ごと ---- */
 function drawRank(){
+  drawSame();
   segSync('segRank',V.rank);
   const G=gView().filter(o=>o.type!=='other'&&pick(o,V.rank)>.04).sort((a,b)=>pick(b,V.rank)-pick(a,V.rank)), O=gView().filter(o=>o.type==='other'), mx=G.length?pick(G[0],V.rank):1, list=rankAll?G:G.slice(0,15);
   $id('rankH').textContent=(V.rank==='teiki'?'定期の作業・':V.rank==='tanpatsu'?'単発の作業・':'')+'現場ごとの人工';
@@ -870,7 +885,7 @@ async function loadMoney(){
 }
 async function loadExtra(){   // 直した分け方・別名と、前の年度の日報（どちらも裏で読む。取れなくても人工は出る）
   const fy=curFY, pf=fy-1;
-  (async()=>{ const c=await kvGet('ninku_kd'); if(c&&!Object.keys(KD.aliases).length){ KD=c; dirty(); render(); } try{ const r=await gpost({mode:'kinds'}); if(r.ok){ KD={kinds:r.kinds||{},aliases:r.aliases||{}}; kvSet('ninku_kd',KD); dirty(); render(); } }catch(e){} })();
+  (async()=>{ const c=await kvGet('ninku_kd'); if(c&&!Object.keys(KD.aliases).length){ KD=c; dirty(); render(); } try{ const r=await gpost({mode:'kinds'}); if(r.ok){ KD={kinds:r.kinds||{},aliases:r.aliases||{},notSame:r.notSame||null}; kvSet('ninku_kd',KD); dirty(); render(); } }catch(e){} })();
   (async()=>{ if(prevFY===pf) return; const set=x=>{ if(curFY!==fy) return; prevRecs=cleanRecs(x); prevFY=pf; dirty(); render(); }; const c=await kvGet('dash_y'+pf); if(c&&c.length) set(c); try{ const d=await (await fetchT(GAS_URL+'?action=dashboard&fy='+pf,60000)).json(); if(d&&d.cur&&d.fy===pf){ kvSet('dash_y'+pf,d.cur); set(d.cur); } }catch(e){} })();
   if(isBossMe()) loadMoney();
 }
