@@ -110,7 +110,23 @@ details.fd{background:var(--card);border:1px solid var(--line);border-radius:var
 details.fd>summary{cursor:pointer;padding:13px 14px;font-weight:700;color:var(--leaf);font-size:15px}
 details.fd>.in{padding:0 14px 14px}
 details.fd .card{box-shadow:none;background:var(--paper)}
+/* 候補の1組（チェック＋残す名前。細かい直しは「直す」で開く） */
+.mg{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;padding:0 10px 0 0}
+.mg.on{border:2px solid var(--leaf);background:var(--leaf-soft)}
+.mh{display:flex;align-items:center;gap:8px}
+.mh .ck{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:12px 0 12px 12px;cursor:pointer}
+.mh input[type=checkbox]{flex:none;width:26px;height:26px;margin:0;accent-color:var(--leaf)}
+.mh .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.mh .t b{display:block;font-size:17px;line-height:1.35;white-space:pre-line}
+.mh .t .fr{display:block;font-size:14px;line-height:1.45;white-space:pre-line}
+.mh .t small{display:block;font-size:12px;color:var(--bark)}
+.mg .ed{padding:4px 0 12px 10px;border-top:1px solid var(--line)}
+.mg .ed .hint{margin:8px 0}
+.mtbar{position:sticky;bottom:0;z-index:15;margin:12px -16px 0;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--line)}
+.mtsec{display:flex;align-items:center;gap:10px;margin:16px 0 8px}.mtsec .sec{flex:1;margin:0}
+.rs{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #C9DACF;font-size:14px}.rs span{flex:1;min-width:0;overflow-wrap:anywhere}.rs button{flex:none}
 details.mini{margin:2px 0 10px}details.mini>summary{cursor:pointer;font-size:13px;color:var(--bark);padding:6px 0}
+#mtBody.busy .mg,#mtBody.busy .fd{opacity:.5;pointer-events:none}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -642,7 +658,7 @@ $('renameBtn').addEventListener('click', openRename);
 /* ============ 同じ現場をまとめる（親方・事務担当）：書き方がちがう同じ現場を、1つの名前にそろえる ============
    似ている名前を見つける計算は lib/ninku_core.js の sameSites（日報の集計の知らせと同じ）。書きかえは共通GASの siteMerge_、
    残材処分の記録（別のGAS）はここから一台ずつ。書きかえた所は履歴に残り、いつでも元に戻せる */
-const MT = { on: false, pushed: false, data: null, sel: {}, res: {}, hand: [], q: '', busy: false };
+const MT = { on: false, pushed: false, data: null, sel: {}, ck: {}, ed: {}, last: null, hand: [], q: '', busy: false };   // ck＝チェックした組、ed＝「直す」を開いた組、last＝いままとめた結果
 const mtPost = (o) => postJSON(GAS_URL, Object.assign({ app: 'note', by: me(), token: tcToken() }, o)).then(r => { if (!r.ok) throw new Error(/unknown mode/.test(r.error || '') ? '共通GASの更新がまだです（数分で反映されます）' : (r.error || NET_ERR)); return r; });
 const jaMsg = e => /[ぁ-んァ-ヶ一-龠]/.test((e && e.message) || '') ? e.message : NET_ERR;
 const mtOpen = () => lsGet('note_mt_open', {});
@@ -670,32 +686,56 @@ function mtFind() {
 }
 let MG = {};   // 画面に出ている組（番号 → 組）
 const mtGo = (to, n, since) => '「' + to.replace(/\s+/g, ' ') + '」にまとめる' + (since ? '（' + since + 'から）' : '（日報' + n + '件）');
-function mtCard(g, hand) {
-  MG[g.id] = g; const done = MT.res[g.id];
-  if (done) return '<div class="card"><div class="memo-box" style="background:var(--leaf-soft);border-color:#C9DACF">「' + esc(done.to) + '」にまとめました。' + (done.reports ? '日報 <b>' + done.reports + '</b>件を直しました。' : '現場の一覧を1つにしました。') + (done.left ? '古い日報 ' + done.left + '件は、前の名前のまま残しました。' : '') + (done.others ? '段取り・残材処分などの記録も ' + done.others + 'か所直しました。' : '') + (done.warn ? '<br><span style="color:var(--danger)">' + esc(done.warn) + '</span>' : '') + '</div><button class="btn block sm" type="button" data-mt="undo" data-b="' + esc(done.batch) + '" style="margin-top:8px">↩ 元に戻す</button></div>';
-  const cons = new Set(g.items.map(e => e.con).filter(Boolean)).size, s = MT.sel[g.id] || (MT.sel[g.id] = { to: g.items[0].name, off: [], other: '', since: '' }), to = s.other.trim() || s.to, on = g.items.filter(e => !s.off.includes(e.name)), n = on.reduce((a, e) => a + e.n, 0), ok = on.some(e => e.name !== to) && (on.length > 1 || !!s.other.trim());
-  return '<div class="card" data-gid="' + esc(g.id) + '">' + g.items.map((e, i) => {
+function mtSel(g) { return MT.sel[g.id] || (MT.sel[g.id] = { to: g.items[0].name, off: [], other: '', since: '' }); }
+function mtPlan(g) {   // この組を、どの名前に・何をまとめるか
+  const s = mtSel(g), to = s.other.trim() || s.to, on = g.items.filter(e => !s.off.includes(e.name)), from = on.filter(e => e.name !== to).map(e => e.name);
+  return { s, to, from, n: on.reduce((a, e) => a + e.n, 0), last: on.reduce((m, e) => e.last > m ? e.last : m, ''), since: s.since, names: [...new Set(on.flatMap(e => [e.name].concat(e.names || [])))].filter(n => n !== to), ok: from.length > 0 };
+}
+function mtEdit(g, hand) {   // 残す名前・外す・ほかの名前・古い日報
+  const s = mtSel(g), cons = new Set(g.items.map(e => e.con).filter(Boolean)).size;
+  return '<p class="hint">残す名前を押してください</p>' + g.items.map((e, i) => {
     const off = s.off.includes(e.name), keep = !off && !s.other.trim() && e.name === s.to;
     return '<div class="mi' + (off ? ' off' : keep ? ' keep' : '') + '"><button type="button" class="pick" data-mt="pick" data-i="' + i + '" aria-pressed="' + keep + '"><span class="nm">' + esc(e.name) + '<small>' + esc([cons > 1 ? e.con : '', e.n ? '日報' + e.n + '件' : '日報なし', e.last ? (e.first === e.last ? e.last : '最後 ' + e.last) : '', e.state === '終了' ? '終了' : ''].filter(Boolean).join('・')) + '</small></span><span class="st">' + (off ? '外した' : keep ? '✓ 残す' : 'まとめる') + '</span></button>' +
       '<button type="button" class="x" data-mt="off" data-i="' + i + '">' + (off ? '入れる' : '外す') + '</button></div>';
   }).join('') +
     '<details class="mini"' + (s.other ? ' open' : '') + '><summary>この中にない名前にする</summary><input type="text" data-mt-other placeholder="正しい名前を入れる" value="' + esc(s.other) + '"></details>' +
     '<details class="mini"' + (s.since ? ' open' : '') + '><summary>古い日報は別の現場なので、入れない</summary><label class="hint" style="display:block;margin:0 0 4px">この日からあとの日報だけをまとめる</label><input type="date" data-mt-since value="' + esc(s.since) + '"></details>' +
-    '<button class="btn primary block" type="button" data-mt="go"' + (ok ? '' : ' disabled') + '>' + esc(mtGo(to, n, s.since)) + '</button>' +
-    '<button class="btn block sm" type="button" data-mt="' + (hand ? 'handClear' : 'not') + '" style="margin-top:8px">' + (hand ? '選び直す' : '別の現場なので、まとめない') + '</button></div>';
+    (hand ? '' : '<button class="btn block sm" type="button" data-mt="not">別の現場なので、まとめない</button>');
 }
+function mtHead(g) {
+  const p = mtPlan(g), on = !!MT.ck[g.id] && p.ok;
+  return '<label class="ck"><input type="checkbox" data-mt-ck' + (on ? ' checked' : '') + (p.ok ? '' : ' disabled') + ' aria-label="' + esc(p.to) + 'にまとめる"><span class="t"><b>' + esc(p.to) + '</b><span class="fr">' + (p.ok ? '← ' + esc(p.from.join('、')) : 'まとめる名前がありません') + '</span><small>' + esc([p.n ? '日報' + p.n + '件' : '日報なし', p.last ? '最後 ' + p.last : '', p.since ? p.since + 'から' : ''].filter(Boolean).join('・')) + '</small></span></label>' +
+    '<button class="btn sm" type="button" data-mt="edit" aria-expanded="' + !!MT.ed[g.id] + '">' + (MT.ed[g.id] ? '閉じる' : '直す') + '</button>';
+}
+function mtRow(g) { MG[g.id] = g; return '<div class="mg' + (MT.ck[g.id] && mtPlan(g).ok ? ' on' : '') + '" data-gid="' + esc(g.id) + '"><div class="mh">' + mtHead(g) + '</div>' + (MT.ed[g.id] ? '<div class="ed">' + mtEdit(g) + '</div>' : '') + '</div>'; }
+const mtPicked = () => Object.keys(MG).filter(id => id !== 'hand' && MT.ck[id]).map(id => MG[id]).filter(g => mtPlan(g).ok);
+function mtBar() {   // 下のボタン（1組でもチェックがあれば出す）
+  const el = $('mtBar'); if (!el || MT.busy) return; const L = mtPicked(); el.hidden = !L.length;
+  if (L.length) $('mtAll').textContent = 'チェックした' + L.length + '組をまとめる（日報' + L.reduce((a, g) => a + mtPlan(g).n, 0) + '件）';
+  document.querySelectorAll('#mtBody [data-mt="all"]').forEach(b => { const ids = MF[b.dataset.k].filter(g => mtPlan(g).ok); b.textContent = ids.length && ids.every(g => MT.ck[g.id]) ? 'チェックを全部外す' : '全部にチェック'; });
+}
+let MF = { same: [], near: [] };
 function drawMatome() {
   const box = $('mtBody'), top = '<h2>同じ現場をまとめる</h2>';
   if (!MT.data || (!SITES.length && !LOADED)) { box.innerHTML = top + (MT.err ? '<div class="empty">' + esc(MT.err) + '</div><button class="btn block" type="button" data-mt="retry">もう一度読み込む</button>' : '<div class="empty">日報から、書き方がちがう名前を探しています…</div>'); return; }
-  MG = {}; const f = mtFind(), keepDone = (list, k) => list.concat(Object.keys(MT.res).filter(id => MT.res[id].k === k && !list.some(g => g.id === id)).map(id => ({ id, items: [], last: '' }))), same = keepDone(f.same, 'same'), near = keepDone(f.near, 'near');
-  const hand = MT.hand.length ? [{ id: 'hand', items: MT.hand }] : [];
-  box.innerHTML = top +
-    mtFold('how', 'まとめるとどうなるか', '<div style="font-size:14px">・日報の人工や件数が、残した名前で1つに集計されます。<br>・日報のほか、段取り・残材処分・工事写真などの現場名も同じ名前に直ります。<br>・まとめた書き方は「別名」に入ります。次にその書き方で足されても、残した名前になります。<br>・いつでも元に戻せます（下の「まとめた履歴」）。</div>', false) +
-    (same.length ? '<div class="sec">書き方だけがちがう名前（' + f.same.length + '組）</div><p class="hint" style="margin:0 0 8px">残す名前を押してから、緑のボタンでまとめます。ちがう現場がまざっていたら「外す」を押します。</p>' + same.map(g => mtCard(g)).join('') : '<div class="card"><div class="empty">書き方だけがちがう名前は、ありません</div></div>') +
-    (near.length ? mtFold('near', 'もしかすると同じ現場（' + f.near.length + '組）', '<p class="hint" style="margin:0 0 10px">打ちまちがいや、書き足しかもしれない名前です。</p>' + near.map(g => mtCard(g)).join(''), false) : '') +
-    mtFold('hand', '自分で選んでまとめる', '<input type="search" id="mtQ" placeholder="現場名で探す" value="' + esc(MT.q) + '"><div id="mtHits" style="margin:8px 0"></div>' + hand.map(g => mtCard(g, true)).join('') + (MT.res.hand ? mtCard({ id: 'hand', items: [] }, true) : ''), false) +
-    ((MT.data.done || []).length ? mtFold('log', 'まとめた履歴', MT.data.done.map(d => '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>' + esc(d.from) + '</b> → <b>' + esc(d.to) + '</b><div class="hint" style="margin:0">' + esc(d.at.slice(0, 16)) + '・' + esc(d.by) + '・日報' + d.n + '件</div>' + (d.undone ? '<span class="tag">元に戻した</span>' : '<button class="btn sm" type="button" data-mt="undo" data-b="' + esc(d.batch) + '" style="margin-top:6px">↩ 元に戻す</button>') + '</div>').join(''), false) : '');
-  mtHits();
+  MG = {}; const f = MF = mtFind(), L = MT.last, sec = (t, k) => '<div class="mtsec"><div class="sec">' + t + '</div>' + (f[k].length > 1 ? '<button class="btn sm" type="button" data-mt="all" data-k="' + k + '"></button>' : '') + '</div>';
+  const res = L ? '<div class="card" style="background:var(--leaf-soft);border-color:#C9DACF"><b>' + (L.items.length > 1 ? L.items.length + '組をまとめました' : 'まとめました') + '</b>' + (L.warn ? '<div style="color:var(--danger);font-size:14px">' + esc(L.warn) + '</div>' : '') + '<div style="margin-top:8px">' + L.items.map(x => '<div class="rs"><span><b>' + esc(x.to) + '</b><br>← ' + esc(x.from) + '<br><small class="hint">' + esc((x.reports ? '日報' + x.reports + '件を直しました' : '現場の一覧を1つにしました') + (x.left ? '・古い日報' + x.left + '件は前の名前のまま' : '') + (x.others ? '・ほかの記録' + x.others + 'か所' : '')) + '</small></span><button class="btn sm" type="button" data-mt="undo" data-b="' + esc(x.batch) + '">↩ 元に戻す</button></div>').join('') + '</div>' + (L.items.length > 1 ? '<button class="btn block sm" type="button" data-mt="undo" data-b="' + esc(L.items.map(x => x.batch).join(',')) + '" style="margin-top:8px">↩ ' + L.items.length + '組とも元に戻す</button>' : '') + '</div>' : '';
+  box.innerHTML = top + res +
+    mtFold('how', 'まとめるとどうなるか', '<div style="font-size:14px">・日報の人工や件数が、残した名前で1つに集計されます。<br>・日報のほか、段取り・残材処分・工事写真などの現場名も同じ名前に直ります。<br>・まとめた書き方は「別名」に入ります。次にその書き方で足されても、残した名前になります。<br>・残す名前を変えたいときや、ちがう現場がまざっているときは「直す」を押します。<br>・いつでも元に戻せます（下の「まとめた履歴」）。</div>', false) +
+    (f.same.length ? sec('書き方だけがちがう名前（' + f.same.length + '組）', 'same') + f.same.map(mtRow).join('') : '<div class="card"><div class="empty">書き方だけがちがう名前は、ありません</div></div>') +
+    (f.near.length ? mtFold('near', 'もしかすると同じ現場（' + f.near.length + '組）', '<p class="hint" style="margin:0 0 10px">打ちまちがいや、書き足しかもしれない名前です。1組ずつ確かめてチェックしてください。</p>' + f.near.map(mtRow).join(''), false) : '') +
+    mtFold('hand', '自分で選んでまとめる', '<input type="search" id="mtQ" placeholder="現場名で探す" value="' + esc(MT.q) + '"><div id="mtHits" style="margin:8px 0"></div>' + (MT.hand.length ? mtHand() : ''), false) +
+    ((MT.data.done || []).length ? mtFold('log', 'まとめた履歴', MT.data.done.map(d => '<div style="padding:10px 0;border-top:1px solid var(--line)"><b>' + esc(d.from) + '</b> → <b>' + esc(d.to) + '</b><div class="hint" style="margin:0">' + esc(d.at.slice(0, 16)) + '・' + esc(d.by) + '・日報' + d.n + '件</div>' + (d.undone ? '<span class="tag">元に戻した</span>' : '<button class="btn sm" type="button" data-mt="undo" data-b="' + esc(d.batch) + '" style="margin-top:6px">↩ 元に戻す</button>') + '</div>').join(''), false) : '') +
+    '<div class="mtbar" id="mtBar" hidden><button class="btn primary block" type="button" id="mtAll" data-mt="goAll"></button></div>';
+  mtHits(); mtBar();
+}
+function mtHand() { const g = MG.hand = { id: 'hand', items: MT.hand }, p = mtPlan(g); return '<div class="card" data-gid="hand">' + mtEdit(g, true) + '<button class="btn primary block" type="button" data-mt="go"' + (p.ok ? '' : ' disabled') + '>' + esc(mtGo(p.to, p.n, p.since)) + '</button><button class="btn block sm" type="button" data-mt="handClear" style="margin-top:8px">選び直す</button></div>'; }
+function mtTouch(g) {   // 1組だけ描き直す（入力中の欄はそのまま）
+  const c = document.querySelector('#mtBody [data-gid="' + CSS.escape(g.id) + '"]'), p = mtPlan(g); if (!c) return;
+  if (g.id === 'hand') { const b = c.querySelector('[data-mt="go"]'); b.textContent = mtGo(p.to, p.n, p.since); b.disabled = !p.ok; }
+  else { c.querySelector('.mh').innerHTML = mtHead(g); c.classList.toggle('on', !!MT.ck[g.id] && p.ok); }
+  c.querySelectorAll('.mi').forEach((el, i) => { const x = g.items[i], off = p.s.off.includes(x.name), k = !off && !p.s.other.trim() && x.name === p.s.to; el.classList.toggle('keep', k); el.querySelector('.st').textContent = off ? '外した' : k ? '✓ 残す' : 'まとめる'; });
+  mtBar();
 }
 function mtHits() {
   const el = $('mtHits'); if (!el) return; const q = norm(MT.q); if (!q) { el.innerHTML = '<p class="hint">まとめたい現場を2つ以上選びます。</p>'; return; }
@@ -704,65 +744,83 @@ function mtHits() {
   MT.hits = Object.values(by).filter(e => e.names.concat(e.name).some(n => norm(n).includes(q)) && !MT.hand.some(h => h.name === e.name)).sort((a, b) => a.last < b.last ? 1 : -1).slice(0, 12);
   el.innerHTML = MT.hits.length ? MT.hits.map((e, i) => '<button type="button" class="site" data-mt="add" data-i="' + i + '"><div class="nm">＋ ' + esc(e.name) + '</div><div class="sub">' + esc([e.con, e.n ? '日報' + e.n + '件' : '日報なし', e.last ? '最後 ' + e.last : ''].filter(Boolean).join('・')) + '</div></button>').join('') : '<div class="empty">' + (MT.hand.length ? 'ほかに' : '') + '当てはまる現場がありません</div>';
 }
-async function zaizaiSites(names, since) {   // 残材処分の記録のうち、この現場名が入っている一台ずつ
-  const d = await getJSON(ZAIZAI_URL + '?action=list', 40000), all = d.records || [], g = {}, hit = new Set(all.filter(r => r.denpyo && names.includes(String(r.site || '').trim()) && !(since && ymdOf(r.date) < since)).map(r => r.denpyo));
+const ZZ_ORDER = (a, b) => (Number(a.rid) || 0) - (Number(b.rid) || 0);
+async function zaizaiSites(hitRow) {   // 残材処分の記録のうち、hitRow が当てはまる行のある一台ずつ
+  const d = await getJSON(ZAIZAI_URL + '?action=list', 40000), all = d.records || [], g = {}, hit = new Set(all.filter(r => r.denpyo && hitRow(r)).map(r => r.denpyo));
   all.forEach(r => { if (hit.has(r.denpyo)) (g[r.denpyo] = g[r.denpyo] || []).push(r); }); return g;
 }
-async function zaizaiPut(rows, k, change) {   // 一台の全部の行を送る（行が欠けると消えてしまうため）。change(現場名, 何行目) が新しい名前を返した行だけ直す
-  const m = [], out = rows.slice().sort((a, b) => (Number(a.rid) || 0) - (Number(b.rid) || 0)).map((r, i) => { const o = {}; ZZ_ROW_KEYS.forEach(f => { o[f] = r[f] == null ? '' : r[f]; }); o.date = ymdOf(r.date); const nv = change(String(o.site || '').trim(), i); if (nv != null) { m.push([i, String(o.site || '')]); o.site = nv; } return o; });
-  if (!m.length) return null; const r = await postJSON(ZAIZAI_URL, { mode: 'update', denpyo: k, editor: me() || '親方', rows: out }); return r && r.ok ? { k, m } : false;
+async function zaizaiPut(rows, k, change) {   // 一台の全部の行を送る（行が欠けると消えてしまうため）。change(行, 何行目) が新しい名前を返した行だけ直す
+  let n = 0; const out = rows.slice().sort(ZZ_ORDER).map((r, i) => { const o = {}; ZZ_ROW_KEYS.forEach(f => { o[f] = r[f] == null ? '' : r[f]; }); o.date = ymdOf(r.date); const nv = change(r, i); if (nv != null && nv !== o.site) { o.site = nv; n++; } return o; });
+  if (!n) return null; const r = await postJSON(ZAIZAI_URL, { mode: 'update', denpyo: k, editor: me() || '親方', rows: out }); return !!(r && r.ok);
 }
 async function mtCalendar(dates, only) {   // 「日報実績」カレンダーの予定も、その日その現場だけ合わせる（できなくても、まとめた結果は変わらない）
   const by = {}; dates.forEach(x => { (by[x.date] = by[x.date] || new Set()).add(x.site); }); const ds = Object.keys(by).sort();
-  for (let i = 0; i < ds.length; i += 12) { const d = ds.slice(i, i + 12), gone = d.flatMap(k => [...by[k]].map(s => ({ date: k, site: s }))).slice(0, 30); try { await postJSON(GAS_URL, { app: 'ninku', mode: 'calSync', dates: d, gone, only }); } catch (e) { } }
+  for (let i = 0; i < ds.length; i += 6) { const d = ds.slice(i, i + 6), gone = d.flatMap(k => [...by[k]].map(s => ({ date: k, site: s }))).slice(0, 30); try { await postJSON(GAS_URL, { app: 'ninku', mode: 'calSync', dates: d, gone, only }); } catch (e) { } }
 }
 const spin = (b, t) => { b.disabled = true; b.innerHTML = '<span class="loading"></span> ' + t; };
-async function mtRun(g, b) {
-  const s = MT.sel[g.id], to = (s.other.trim() || s.to), names = [...new Set(g.items.filter(e => !s.off.includes(e.name)).flatMap(e => [e.name].concat(e.names || [])))].filter(n => n !== to);
-  if (MT.busy || !names.length) return; MT.busy = true; spin(b, 'まとめています…（30秒ほど）');
+async function mtRun(list, b) {   // list：組。何組でも1回で送る
+  const P = list.map(g => ({ g, ...mtPlan(g) })).filter(p => p.ok); if (MT.busy || !P.length) return;
+  MT.busy = true; $('mtBody').classList.add('busy'); spin(b, (P.length > 1 ? P.length + '組を' : '') + 'まとめています…（1分ほど）');
   try {
-    const r = await mtPost({ mode: 'siteMerge', names, to, since: s.since }), kind = b.closest('[data-fd="hand"]') ? 'hand' : b.closest('[data-fd="near"]') ? 'near' : 'same'; let warn = '', zz = 0;
+    const r = await mtPost({ mode: 'siteMerge', groups: P.map(p => ({ names: p.names, to: p.to, since: p.since })) }), items = r.results.map(x => ({ ...x })); let warn = '';
     try {
-      const zg = await zaizaiSites(names, s.since), ks = Object.keys(zg), done = []; let miss = 0;
-      for (let i = 0; i < ks.length; i++) { spin(b, '残材処分を直しています ' + (i + 1) + '/' + ks.length); let x = false; try { x = await zaizaiPut(zg[ks[i]], ks[i], n => names.includes(n) ? to : null); } catch (e) { } if (x) done.push(x); else miss++; }
-      if (done.length) await mtPost({ mode: 'siteMergeZaizai', batch: r.batch, from: names.join('、'), to, items: done });
-      zz = done.length; if (miss) warn = '残材処分の ' + miss + '台は直せませんでした。「残材処分」で現場を選び直してください。';
+      const hitOf = row => P.map((p, i) => i).filter(i => P[i].names.includes(String(row.site || '').trim()) && !(P[i].since && ymdOf(row.date) < P[i].since))[0];
+      const zg = await zaizaiSites(row => hitOf(row) != null), ks = Object.keys(zg), log = []; let miss = 0;
+      for (let i = 0; i < ks.length; i++) {
+        spin(b, '残材処分を直しています ' + (i + 1) + '/' + ks.length); const m = {}; let ok = false;
+        try { ok = await zaizaiPut(zg[ks[i]], ks[i], (row, n) => { const h = hitOf(row); if (h == null) return null; (m[h] = m[h] || []).push([n, String(row.site || '')]); return P[h].to; }); } catch (e) { }
+        if (ok) Object.keys(m).forEach(h => { log.push({ batch: items[h].batch, from: items[h].from, to: items[h].to, k: ks[i], m: m[h] }); items[h].others++; }); else miss++;
+      }
+      if (log.length) await mtPost({ mode: 'siteMergeZaizai', items: log });
+      if (miss) warn = '残材処分の ' + miss + '台は直せませんでした。「残材処分」で現場を選び直してください。';
     } catch (e) { warn = '残材処分の記録は読めませんでした。前の書き方が残っていれば「残材処分」で直してください。'; }
-    MT.res[g.id] = { batch: r.batch, to, reports: r.reports, left: r.left || 0, others: r.others + zz, warn, k: kind }; if (kind === 'hand') MT.hand = [];
-    delete MT.sel[g.id]; mtCalendar(r.dates || [], [to]); await Promise.all([load(), loadMatome()]);
-  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; drawMatome(); }
+    P.forEach(p => { delete MT.sel[p.g.id]; delete MT.ck[p.g.id]; delete MT.ed[p.g.id]; if (p.g.id === 'hand') { MT.hand = []; MT.q = ''; } });
+    MT.last = { items, warn }; mtCalendar(items.flatMap(x => x.dates || []), [...new Set(items.map(x => x.to))]); spin(b, '一覧を読み直しています…'); await Promise.all([load(), loadMatome()]);
+    MT.busy = false; drawMatome(); window.scrollTo(0, 0);
+  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; $('mtBody').classList.remove('busy'); if (b.isConnected) drawMatome(); }
 }
-async function mtUndo(batch, b) {
-  if (MT.busy) return; MT.busy = true; spin(b, '元に戻しています…');
+async function mtUndo(ids, b) {   // ids：番号を , でつないだもの（1組でも何組でも）
+  if (MT.busy) return; MT.busy = true; $('mtBody').classList.add('busy'); spin(b, '戻しています…'); ids = ids.split(',');
   try {
-    const r = await mtPost({ mode: 'siteMergeUndo', batch }); let miss = r.lost || 0;
-    if ((r.zaizai || []).length) { const zg = await zaizaiSites([r.to]).catch(() => ({})); for (const x of r.zaizai) { const was = {}; x.m.forEach(q => { was[q[0]] = q[1]; }); let ok = false; try { ok = zg[x.k] && await zaizaiPut(zg[x.k], x.k, (n, i) => n === r.to && was[i] != null ? was[i] : null); } catch (e) { } if (!ok) miss++; } }
-    Object.keys(MT.res).forEach(k => { if (MT.res[k].batch === batch) delete MT.res[k]; });
-    mtCalendar((r.dates || []).map(x => ({ date: x.date, site: r.to })), [...new Set((r.dates || []).map(x => x.back))].concat(r.to));
+    const r = await mtPost({ mode: 'siteMergeUndo', batches: ids }), Z = {}; let miss = r.lost || 0; (r.zaizai || []).forEach(x => { (Z[x.k] = Z[x.k] || []).push(x); });
+    if (Object.keys(Z).length) {
+      const zg = await zaizaiSites(row => !!Z[row.denpyo]).catch(() => ({}));
+      for (const k of Object.keys(Z)) { let ok = false; try { ok = zg[k] && await zaizaiPut(zg[k], k, (row, i) => { const x = Z[k].find(q => q.to === String(row.site || '').trim() && q.m.some(m => m[0] === i)); return x ? x.m.find(m => m[0] === i)[1] : null; }); } catch (e) { } if (!ok) miss++; }
+    }
+    if (MT.last) { MT.last.items = MT.last.items.filter(x => !ids.includes(x.batch)); if (!MT.last.items.length) MT.last = null; }
+    const ds = r.dates || []; mtCalendar(ds.map(x => ({ date: x.date, site: x.site })), [...new Set(ds.flatMap(x => [x.back, x.site]))]);
     toast(miss ? '元に戻しました（あとから直された ' + miss + 'か所は、そのままです）' : '元に戻しました'); await Promise.all([load(), loadMatome()]);
-  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; drawMatome(); }
+  } catch (e) { toast(jaMsg(e)); } finally { MT.busy = false; $('mtBody').classList.remove('busy'); drawMatome(); }
 }
 $('matomeBtn').addEventListener('click', () => openMatome(true));
 $('mtBody').addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.fd; if (id) { const o = mtOpen(); o[id] = e.target.open; lsSet('note_mt_open', o); } }, true);
 $('mtBody').addEventListener('input', e => {
   if (e.target.id === 'mtQ') { MT.q = e.target.value; mtHits(); return; }
-  if (e.target.matches('[data-mt-since]')) { const g = MG[e.target.closest('[data-gid]').dataset.gid]; MT.sel[g.id].since = e.target.value; const s = MT.sel[g.id], on = g.items.filter(x => !s.off.includes(x.name)); e.target.closest('[data-gid]').querySelector('[data-mt="go"]').textContent = mtGo(s.other.trim() || s.to, on.reduce((a, x) => a + x.n, 0), s.since); return; }
-  if (e.target.matches('[data-mt-other]')) { const c = e.target.closest('[data-gid]'), g = MG[c.dataset.gid], s = MT.sel[g.id]; s.other = e.target.value; const to = s.other.trim() || s.to, on = g.items.filter(x => !s.off.includes(x.name)), b = c.querySelector('[data-mt="go"]'); b.textContent = mtGo(to, on.reduce((a, x) => a + x.n, 0), s.since); b.disabled = !on.some(x => x.name !== to);
-    c.querySelectorAll('.mi').forEach((el, i) => { const x = g.items[i], off = s.off.includes(x.name), k = !off && !s.other.trim() && x.name === s.to; el.classList.toggle('keep', k); el.querySelector('.st').textContent = off ? '外した' : k ? '✓ 残す' : 'まとめる'; }); }
+  const c = e.target.closest('[data-gid]'), g = c && MG[c.dataset.gid]; if (!g || MT.busy) return;
+  if (e.target.matches('[data-mt-since]')) { mtSel(g).since = e.target.value; mtTouch(g); }
+  if (e.target.matches('[data-mt-other]')) { mtSel(g).other = e.target.value; mtTouch(g); }
+});
+$('mtBody').addEventListener('change', e => {
+  if (!e.target.matches('[data-mt-ck]')) return; const g = MG[e.target.closest('[data-gid]').dataset.gid];
+  if (MT.busy) { e.target.checked = !e.target.checked; return; }
+  if (e.target.checked) MT.ck[g.id] = 1; else delete MT.ck[g.id]; e.target.closest('.mg').classList.toggle('on', e.target.checked); mtBar();
 });
 $('mtBody').addEventListener('click', async e => {
-  const b = e.target.closest('[data-mt]'); if (!b || b.disabled) return; const act = b.dataset.mt, c = b.closest('[data-gid]'), g = c && MG[c.dataset.gid], s = g && MT.sel[g.id];
+  const b = e.target.closest('[data-mt]'); if (!b || b.disabled) return; const act = b.dataset.mt, c = b.closest('[data-gid]'), g = c && MG[c.dataset.gid], s = g && mtSel(g);
   if (MT.busy) return;
   if (act === 'retry') { MT.err = ''; drawMatome(); return loadMatome(); }
+  if (act === 'edit') { if (MT.ed[g.id]) delete MT.ed[g.id]; else MT.ed[g.id] = 1; return drawMatome(); }
+  if (act === 'all') { const L = MF[b.dataset.k].filter(x => mtPlan(x).ok), all = L.every(x => MT.ck[x.id]); L.forEach(x => { if (all) delete MT.ck[x.id]; else MT.ck[x.id] = 1; }); return drawMatome(); }
   if (act === 'pick') { const n = g.items[+b.dataset.i].name; s.to = n; s.other = ''; s.off = s.off.filter(x => x !== n); return drawMatome(); }
   if (act === 'off') { const n = g.items[+b.dataset.i].name; if (s.off.includes(n)) s.off = s.off.filter(x => x !== n); else { s.off.push(n); if (s.to === n) { const x = g.items.find(q => !s.off.includes(q.name)); if (x) s.to = x.name; } } return drawMatome(); }
-  if (act === 'add') { MT.hand.push(MT.hits[+b.dataset.i]); delete MT.sel.hand; delete MT.res.hand; return drawMatome(); }
+  if (act === 'add') { MT.hand.push(MT.hits[+b.dataset.i]); delete MT.sel.hand; return drawMatome(); }
   if (act === 'handClear') { MT.hand = []; delete MT.sel.hand; return drawMatome(); }
-  if (act === 'go') return mtRun(g, b);
+  if (act === 'go') return mtRun([g], b);
+  if (act === 'goAll') return mtRun(mtPicked(), b);
   if (act === 'undo') return mtUndo(b.dataset.b, b);
   if (act === 'not') {
     const names = g.items.map(x => x.name); spin(b, '覚えています…');
-    try { const r = await mtPost({ mode: 'siteNot', names }); MT.data.notSame = r.notSame; drawMatome(); toastUndo('別の現場として覚えました', async () => { try { const q = await mtPost({ mode: 'siteNot', names, undo: 1 }); MT.data.notSame = q.notSame; drawMatome(); } catch (x) { toast(jaMsg(x)); } }); } catch (x) { toast(jaMsg(x)); drawMatome(); }
+    try { const r = await mtPost({ mode: 'siteNot', names }); MT.data.notSame = r.notSame; delete MT.ck[g.id]; delete MT.ed[g.id]; drawMatome(); toastUndo('別の現場として覚えました', async () => { try { const q = await mtPost({ mode: 'siteNot', names, undo: 1 }); MT.data.notSame = q.notSame; drawMatome(); } catch (x) { toast(jaMsg(x)); } }); } catch (x) { toast(jaMsg(x)); drawMatome(); }
   }
 });
 function toastUndo(m, fn) { const t = $('toast'); t.innerHTML = esc(m) + ' <button type="button" style="font:inherit;font-weight:700;color:#FFD9A0;background:none;border:0;padding:4px 6px;cursor:pointer;pointer-events:auto">元に戻す</button>'; t.classList.add('show'); clearTimeout(toast._t); t.querySelector('button').onclick = () => { t.classList.remove('show'); t.textContent = ''; fn(); }; toast._t = setTimeout(() => { t.classList.remove('show'); t.textContent = ''; }, 9000); }
