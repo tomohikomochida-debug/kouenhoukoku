@@ -5159,85 +5159,98 @@ function siteNames_(b) {
   });
   return { ok: true, names: Object.keys(by).map(function (k) { return by[k]; }), notSame: siteNotKeys_(), done: siteMergeDone_() };
 }
-function siteMergeDone_() {   // 最近まとめた分（新しい順に20回）
+function siteMergeDone_() {   // 最近まとめた分（新しい順に60組）
   var by = {}, ks = [];
   rows_('renameLog').forEach(function (r) {
     if (String(r.kind).indexOf('site') !== 0) return;
     var k = String(r.batch), o = by[k]; if (!o) { o = by[k] = { batch: k, at: String(r.at), by: String(r.by), from: String(r.from), to: String(r.to), n: 0, undone: false }; ks.push(k); }
     if (r.kind === 'siteundone') o.undone = true; else if (r.kind === 'sitecell' && /^日報(データ|アーカイブ)$/.test(r.sheet)) o.n++;
   });
-  return ks.slice(-20).reverse().map(function (k) { return by[k]; });
+  return ks.slice(-60).reverse().map(function (k) { return by[k]; });
 }
 function siteColA1_(c) { var s = ''; for (c = c + 1; c > 0; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + (c - 1) % 26) + s; return s; }
 function siteWrite_(sh, list) {   // list：[{r,c,v}]（0始まり）。同じ値はまとめて書く
-  var g = {}; list.forEach(function (x) { var k = x.c + '|' + x.v; (g[k] = g[k] || { v: x.v, a: [] }).a.push(siteColA1_(x.c) + (x.r + 1)); });
+  var at = {}, g = {}; list.forEach(function (x) { at[x.r + '|' + x.c] = x; });   // 同じ所を2回直したときは、あとの値だけ
+  Object.keys(at).map(function (k) { return at[k]; }).forEach(function (x) { var k = x.c + '|' + x.v; (g[k] = g[k] || { v: x.v, a: [] }).a.push(siteColA1_(x.c) + (x.r + 1)); });
   Object.keys(g).forEach(function (k) { for (var i = 0; i < g[k].a.length; i += 200) sh.getRangeList(g[k].a.slice(i, i + 200)).setValue(typeof g[k].v === 'string' ? cell_(g[k].v) : g[k].v); });
 }
+/* b.groups：[{names,to,since}…]（何組でも、表を読むのは1回だけ。組ごとに番号＝batch を付けるので、組ごとに元に戻せる）。1組なら b.names・b.to・b.since でもよい */
 function siteMerge_(b) {
   var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
-  var to = String(b.to || '').trim(), is = {}, froms = [];
-  (b.names || []).forEach(function (n) { n = String(n || '').trim(); if (n && n !== to && !is['_' + n]) { is['_' + n] = 1; froms.push(n); } });
-  if (!to || !froms.length) return { ok: false, error: '残す名前と、まとめる名前を選んでください' };
-  if (/[｜|、,，]/.test(to)) return { ok: false, error: '残す名前に「、」や「|」は使えません' };
-  var batch = 'G' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHHmmss'), at = now_(), log = [], fromT = froms.join('、'), idMap = {}, dates = [], n = { reports: 0, others: 0 };
-  var put = function (kind, ssId, sheet, id, col, old, nv) { log.push([batch, at, by, fromT, to, kind, ssId, sheet, id, col, old, nv]); };
-  var inSet = function (v) { return is['_' + String(v == null ? '' : v).trim()] === 1; };
-
-  var bookId = prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID), book = SpreadsheetApp.openById(bookId), tz = book.getSpreadsheetTimeZone() || TZ, since = /^\d{4}-\d\d-\d\d$/.test(b.since || '') ? b.since : '', stay = {}, left = 0;
-  var ymd = function (d) { return d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); };
-  if (since) ['日報データ', '日報アーカイブ'].forEach(function (sn) {   // 前の日報に残る書き方
-    var sh = book.getSheetByName(sn); if (!sh || sh.getLastRow() < 2) return; var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = h.indexOf('現場名'), dc = h.indexOf('日付'); if (c < 0 || dc < 0) return;
-    var m = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, m, 1).getValues(), d = sh.getRange(2, dc + 1, m, 1).getValues(); s.forEach(function (x, k) { if (inSet(x[0]) && ymd(d[k][0]) < since) { stay['_' + String(x[0]).trim()] = 1; left++; } });
+  var many = Array.isArray(b.groups), stamp = 'G' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHHmmss'), at = now_(), log = [], G = [], bad = '';
+  (many ? b.groups.slice(0, 60) : [b]).forEach(function (x) {
+    var g = { to: String(x.to || '').trim(), is: {}, froms: [], since: /^\d{4}-\d\d-\d\d$/.test(x.since || '') ? x.since : '', stay: {}, left: 0, idMap: {}, reports: 0, others: 0, rows: 0, inMaster: false, dates: [] };
+    (x.names || []).forEach(function (n) { n = String(n || '').trim(); if (n && n !== g.to && !g.is['_' + n]) { g.is['_' + n] = 1; g.froms.push(n); } });
+    if (!g.to || !g.froms.length) { bad = bad || '残す名前と、まとめる名前を選んでください'; return; }
+    g.batch = stamp + (many ? '-' + (G.length + 1) : ''); g.fromT = g.froms.join('、');
+    g.has = function (v) { return g.is['_' + String(v == null ? '' : v).trim()] === 1; };
+    g.put = function (kind, ssId, sheet, id, col, old, nv) { log.push([g.batch, at, by, g.fromT, g.to, kind, ssId, sheet, id, col, old, nv]); };
+    G.push(g);
   });
+  if (bad || !G.length) return { ok: false, error: bad || '残す名前と、まとめる名前を選んでください' };
 
-  /* 1. 現場マスタ：残す1行を決め、別名を足す */
-  var t = siteSheet_(), vals = t.sh.getDataRange().getValues(), col = siteCols_(t.head), hit = [], same = -1, i;
-  var rank = function (i) { var s = String(vals[i][col.state] || ''); return s === '終了' ? 2 : s === '仮登録' ? 1 : 0; };
-  for (i = 1; i < vals.length; i++) {
-    if (String(vals[i][col.name] || '').trim() === to) { if (same < 0 || rank(i) < rank(same)) same = i; }
-    else if (inSet(vals[i][col.name])) hit.push(i);
-  }
-  hit.sort(function (a, c) { return rank(a) - rank(c) || a - c; });
-  var keep = same >= 0 ? same : (hit.length ? hit.shift() : -1), keepId = keep < 0 ? '' : String(vals[keep][col.id]), dels = keep < 0 ? [] : hit;
-  if (keep >= 0) {
-    var w = [], setM = function (k, v) { if (col[k] == null || String(vals[keep][col[k]]) === String(v)) return; put('sitecell', bookId, SITE_SHEET, keepId + '@' + (keep + 1), t.head[col[k]], vals[keep][col[k]], v); vals[keep][col[k]] = v; w.push({ r: keep, c: col[k], v: v }); };
-    var al = siteAliasList_(vals[keep][col.aliases]).concat(froms), best = Math.min.apply(null, [keep].concat(dels).map(rank));
-    dels.forEach(function (d) { al = al.concat(siteAliasList_(vals[d][col.aliases])); });
-    al = al.filter(function (a, k) { return a !== to && !stay['_' + a] && !/[｜|、,，]/.test(a) && al.indexOf(a) === k; });
-    if (rank(keep) > best) setM('state', best ? '仮登録' : '稼働中');
-    setM('name', to); setM('aliases', al.join('、'));
-    ['start', 'address', 'company', 'contact', 'memo', 'lat', 'lng'].forEach(function (k) {   // 空いている欄は、まとめる方から写す
-      if (col[k] == null || String(vals[keep][col[k]] || '') !== '') return;
-      for (var q = 0; q < dels.length; q++) if (String(vals[dels[q]][col[k]] || '') !== '') { setM(k, vals[dels[q]][col[k]]); break; }
-    });
-    setM('updatedBy', by); setM('updatedAt', at);
-    siteWrite_(t.sh, w);
-    dels.slice().sort(function (a, c) { return c - a; }).forEach(function (d) {
-      var o = {}; t.head.forEach(function (h, c) { var v = vals[d][c]; o[h] = v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm') : v; });
-      put('siterow', bookId, SITE_SHEET, String(vals[d][col.id]), '', JSON.stringify(o), ''); idMap[String(vals[d][col.id])] = keepId;
-      t.sh.deleteRow(d + 1);
-    });
-  }
-
-  /* 2. 日報（日報データ・アーカイブ・削除済みなど、「現場名」の列がある表） */
+  var bookId = prop_('NIPPOU_SHEET_ID', NIPPOU_SHEET_ID), book = SpreadsheetApp.openById(bookId), tz = book.getSpreadsheetTimeZone() || TZ;
+  var ymd = function (d) { return d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10); };
+  var T = [];   // 「現場名」の列がある表（日報データ・アーカイブ・削除済みなど）
   book.getSheets().forEach(function (sh) {
     var name = sh.getName(); if (name.indexOf(SITE_SHEET) === 0 || sh.getLastRow() < 2) return;
     var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String), c = h.indexOf('現場名'), dc = h.indexOf('日付'); if (c < 0) return;
-    var last = sh.getLastRow() - 1, s = sh.getRange(2, c + 1, last, 1).getValues(), w2 = [], ids = null, ds = null, go = {};
-    for (var r = 0; r < last; r++) {
-      if (!inSet(s[r][0])) continue;
-      if (!ids) { ids = sh.getRange(2, 1, last, 1).getValues(); ds = dc < 0 ? null : sh.getRange(2, dc + 1, last, 1).getValues(); }
-      if (since && ds && ymd(ds[r][0]) < since) continue;
-      go[r] = 1;
-      put('sitecell', bookId, name, siteRowId_(ids[r][0]) + '@' + (r + 2), '現場名', s[r][0], to); w2.push({ r: r + 1, c: c, v: to });
-      if (name === '日報データ' && ds) { var d = ymd(ds[r][0]); if (d >= JISSEKI_SINCE) dates.push({ date: d, site: String(s[r][0]).trim() }); }
+    var m = sh.getLastRow() - 1, x = { sh: sh, name: name, c: c, m: m, ids: sh.getRange(2, 1, m, 1).getValues(), s: sh.getRange(2, c + 1, m, 1).getValues(), d: dc < 0 ? null : sh.getRange(2, dc + 1, m, 1).getValues(), rep: /^日報(データ|アーカイブ)$/.test(name) };
+    T.push(x);
+    if (x.rep && x.d) G.forEach(function (g) { if (g.since) x.s.forEach(function (q, k) { if (g.has(q[0]) && ymd(x.d[k][0]) < g.since) { g.stay['_' + String(q[0]).trim()] = 1; g.left++; } }); });   // 前の日報に残る書き方
+  });
+
+  /* 1. 現場マスタ：組ごとに残す1行を決め、別名を足す */
+  var t = siteSheet_(), vals = t.sh.getDataRange().getValues(), col = siteCols_(t.head), w = [], gone = {};
+  var rank = function (i) { var s = String(vals[i][col.state] || ''); return s === '終了' ? 2 : s === '仮登録' ? 1 : 0; };
+  G.forEach(function (g) {
+    var hit = [], same = -1;
+    for (var i = 1; i < vals.length; i++) {
+      if (gone[i]) continue;
+      if (String(vals[i][col.name] || '').trim() === g.to) { if (same < 0 || rank(i) < rank(same)) same = i; }
+      else if (g.has(vals[i][col.name])) hit.push(i);
     }
-    siteWrite_(sh, w2); if (/^日報(データ|アーカイブ)$/.test(name)) n.reports += w2.length;
-    if (name === '日報データ' && w2.length) {   // 書いている間に、だれかの日報が上に足されて行がずれていたら、正しい行に直す
-      SpreadsheetApp.flush(); var want = {}, fix = [], m = sh.getLastRow() - 1, i2 = sh.getRange(2, 1, m, 1).getValues(), s2 = sh.getRange(2, c + 1, m, 1).getValues();
-      ids.forEach(function (x, k) { want['_' + siteRowId_(x[0])] = go[k] ? to : s[k][0]; });
-      i2.forEach(function (x, k) { var e = want['_' + siteRowId_(x[0])]; if (e != null && String(e) !== String(s2[k][0])) fix.push({ r: k + 1, c: c, v: e }); });
-      siteWrite_(sh, fix);
+    hit.sort(function (a, c) { return rank(a) - rank(c) || a - c; });
+    var keep = same >= 0 ? same : (hit.length ? hit.shift() : -1); if (keep < 0) return;
+    var keepId = String(vals[keep][col.id]), setM = function (k, v) { if (col[k] == null || String(vals[keep][col[k]]) === String(v)) return; g.put('sitecell', bookId, SITE_SHEET, keepId + '@' + (keep + 1), t.head[col[k]], vals[keep][col[k]], v); vals[keep][col[k]] = v; w.push({ r: keep, c: col[k], v: v }); };
+    var al = siteAliasList_(vals[keep][col.aliases]).concat(g.froms), best = Math.min.apply(null, [keep].concat(hit).map(rank));
+    hit.forEach(function (d) { al = al.concat(siteAliasList_(vals[d][col.aliases])); });
+    al = al.filter(function (a, k) { return a !== g.to && !g.stay['_' + a] && !/[｜|、,，]/.test(a) && al.indexOf(a) === k; });
+    if (rank(keep) > best) setM('state', best ? '仮登録' : '稼働中');
+    setM('name', g.to); setM('aliases', al.join('、'));
+    ['start', 'address', 'company', 'contact', 'memo', 'lat', 'lng'].forEach(function (k) {   // 空いている欄は、まとめる方から写す
+      if (col[k] == null || String(vals[keep][col[k]] || '') !== '') return;
+      for (var q = 0; q < hit.length; q++) if (String(vals[hit[q]][col[k]] || '') !== '') { setM(k, vals[hit[q]][col[k]]); break; }
+    });
+    setM('updatedBy', by); setM('updatedAt', at);
+    hit.forEach(function (d) {
+      var o = {}; t.head.forEach(function (h, c) { var v = vals[d][c]; o[h] = v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm') : v; });
+      g.put('siterow', bookId, SITE_SHEET, String(vals[d][col.id]), '', JSON.stringify(o), ''); g.idMap[String(vals[d][col.id])] = keepId; gone[d] = 1;
+    });
+    g.rows = hit.length; g.inMaster = true;
+  });
+  siteWrite_(t.sh, w.filter(function (x) { return !gone[x.r]; }));
+  Object.keys(gone).map(Number).sort(function (a, c) { return c - a; }).forEach(function (d) { t.sh.deleteRow(d + 1); });
+
+  /* 2. 日報 */
+  T.forEach(function (x) {
+    var w2 = [], now = {};
+    for (var r = 0; r < x.m; r++) {
+      var v = x.s[r][0]; if (v === '' || v == null) continue;
+      G.forEach(function (g) {
+        if (!g.has(v) || (g.since && x.d && ymd(x.d[r][0]) < g.since)) return;
+        g.put('sitecell', bookId, x.name, siteRowId_(x.ids[r][0]) + '@' + (r + 2), '現場名', v, g.to); if (x.rep) g.reports++;
+        if (x.name === '日報データ' && x.d) { var d = ymd(x.d[r][0]); if (d >= JISSEKI_SINCE) g.dates.push({ date: d, site: String(v).trim() }); }
+        v = now[r] = g.to;
+      });
+      if (now[r] != null) w2.push({ r: r + 1, c: x.c, v: now[r] });
+    }
+    siteWrite_(x.sh, w2);
+    if (x.name === '日報データ' && w2.length) {   // 書いている間に、だれかの日報が上に足されて行がずれていたら、正しい行に直す
+      SpreadsheetApp.flush(); var want = {}, fix = [], m = x.sh.getLastRow() - 1, i2 = x.sh.getRange(2, 1, m, 1).getValues(), s2 = x.sh.getRange(2, x.c + 1, m, 1).getValues();
+      x.ids.forEach(function (q, k) { want['_' + siteRowId_(q[0])] = now[k] != null ? now[k] : x.s[k][0]; });
+      i2.forEach(function (q, k) { var e = want['_' + siteRowId_(q[0])]; if (e != null && String(e) !== String(s2[k][0])) fix.push({ r: k + 1, c: x.c, v: e }); });
+      siteWrite_(x.sh, fix);
     }
   });
 
@@ -5246,19 +5259,20 @@ function siteMerge_(b) {
     try {
       var def = SHEETS[key], sh = sh_(key), v = sh.getDataRange().getValues(), ssId = sh.getParent().getId(), w3 = [], keys = {};
       for (var r = 1; r < v.length; r++) keys[String(v[r][0])] = 1;
-      for (r = 1; r < v.length; r++) {
+      for (r = 1; r < v.length; r++) G.forEach(function (g) {
         var skip = false;
         Object.keys(SITE_REFS[key]).forEach(function (h) {
-          var c = def.head.indexOf(h), old = v[r][c], nv = skip ? null : siteRefNew_(SITE_REFS[key][h], old, inSet, to, idMap); if (nv == null) return;
+          var c = def.head.indexOf(h), old = v[r][c], nv = skip ? null : siteRefNew_(SITE_REFS[key][h], old, g.has, g.to, g.idMap); if (nv == null) return;
           if (c === 0) { if (keys[nv]) { skip = true; return; } keys[nv] = 1; }   // 残す方にもう同じ記録がある（工事写真の案件情報）：そちらを使い、これは触らない
-          v[r][c] = nv; put('sitecell', ssId, def.name, siteRowId_(v[r][0]) + '@' + (r + 1), h, old, nv); w3.push({ r: r, c: c, v: nv });
+          v[r][c] = nv; g.put('sitecell', ssId, def.name, siteRowId_(v[r][0]) + '@' + (r + 1), h, old, nv); w3.push({ r: r, c: c, v: nv }); g.others++;
         });
-      }
-      siteWrite_(sh, w3); n.others += w3.length;
+      });
+      siteWrite_(sh, w3);
     } catch (e) { Logger.log('現場をまとめる：' + key + '：' + e); }
   });
   siteLogAdd_(log); siteMergeClear_();
-  return { ok: true, batch: batch, to: to, reports: n.reports, others: n.others, rows: dels.length, inMaster: keep >= 0, left: left, dates: dates };
+  var out = G.map(function (g) { return { batch: g.batch, from: g.fromT, to: g.to, reports: g.reports, others: g.others, rows: g.rows, inMaster: g.inMaster, left: g.left, dates: g.dates }; });
+  return many ? { ok: true, results: out } : Object.assign({ ok: true }, out[0]);
 }
 function siteRefNew_(type, v, inSet, to, idMap) {   // 書きかえるときだけ新しい値を返す
   var s = String(v == null ? '' : v); if (!s) return null;
@@ -5274,27 +5288,30 @@ function siteLogAdd_(rows) {
   s.getRange(s.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows.map(function (x) { return x.map(function (v) { return typeof v === 'string' ? cell_(v) : v; }); }));
 }
 function siteMergeClear_() { siteBriefClear_(); try { CacheService.getScriptCache().remove('jk_apps'); } catch (e) {} }
-function siteMergeZaizai_(b) {   // 画面の側で直した残材処分の一台ずつを、履歴に残す。items：[{k, m:[[何行目, 前の名前]…]}]
+function siteMergeZaizai_(b) {   // 画面の側で直した残材処分の一台ずつを、履歴に残す。items：[{batch, from, to, k, m:[[何行目, 前の名前]…]}]
   var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
-  var at = now_(); siteLogAdd_((b.items || []).map(function (x) { return [String(b.batch), at, by, String(b.from || ''), String(b.to || ''), 'sitezaizai', '', '', String(x.k), '', JSON.stringify(x), '']; }));
+  var at = now_(); siteLogAdd_((b.items || []).map(function (x) { return [String(x.batch || b.batch), at, by, String(x.from || b.from || ''), String(x.to || b.to || ''), 'sitezaizai', '', '', String(x.k), '', JSON.stringify({ k: x.k, m: x.m }), '']; }));
   return { ok: true };
 }
-function siteMergeUndo_(b) {
+function siteMergeUndo_(b) {   // b.batch（1組）か b.batches（何組か一度に）
   var by = siteMergeWho_(b); if (!by) return { ok: false, error: SITE_MERGE_NG };
-  var all = rows_('renameLog'), rows = all.filter(function (x) { return String(x.batch) === String(b.batch) && String(x.kind).indexOf('site') === 0; });
-  if (!rows.length) return { ok: false, error: '元に戻す記録が見つかりません' };
-  if (rows.some(function (x) { return x.kind === 'siteundone'; })) return { ok: false, error: 'もう元に戻してあります' };
-  var to = String(rows[0].to), from = String(rows[0].from), sheets = {}, zaizai = [], dates = [], n = 0, lost = 0;
+  var ids = (Array.isArray(b.batches) ? b.batches : [b.batch]).map(String), all = rows_('renameLog').filter(function (x) { return ids.indexOf(String(x.batch)) >= 0 && String(x.kind).indexOf('site') === 0; }), done = {}, info = {};
+  if (!all.length) return { ok: false, error: '元に戻す記録が見つかりません' };
+  all.forEach(function (x) { if (x.kind === 'siteundone') done[x.batch] = 1; });
+  var rows = all.filter(function (x) { return !done[x.batch]; });
+  if (!rows.length) return { ok: false, error: 'もう元に戻してあります' };
+  var sheets = {}, zaizai = [], dates = [], n = 0, lost = 0;
   var open = function (x) {
     var k = x.ss + '|' + x.sheet; if (sheets[k]) return sheets[k];
     var sh = SpreadsheetApp.openById(x.ss).getSheetByName(x.sheet), v = sh.getDataRange().getValues();
     return (sheets[k] = { sh: sh, v: v, h: v[0].map(String), w: [], tz: sh.getParent().getSpreadsheetTimeZone() || TZ });
   };
   rows.slice().reverse().forEach(function (x) {   // 書きかえたのと逆の順に戻す
+    var to = String(x.to); info[x.batch] = { from: String(x.from), to: to };
     try {
-      if (x.kind === 'sitezaizai') { zaizai.push(JSON.parse(x.old)); return; }
+      if (x.kind === 'sitezaizai') { zaizai.push(Object.assign(JSON.parse(x.old), { to: to })); return; }
       var s = open(x), c = s.h.indexOf(String(x.col)), r;
-      if (x.kind === 'siterow') { var o = JSON.parse(x.old); if (s.v.some(function (q) { return String(q[0]) === String(x.row); })) return; s.sh.appendRow(s.h.map(function (h) { return typeof o[h] === 'string' ? cell_(o[h]) : (o[h] == null ? '' : o[h]); })); n++; return; }
+      if (x.kind === 'siterow') { var o = JSON.parse(x.old); if (s.v.some(function (q) { return String(q[0]) === String(x.row); })) return; s.sh.appendRow(s.h.map(function (h) { return typeof o[h] === 'string' ? cell_(o[h]) : (o[h] == null ? '' : o[h]); })); s.v.push(s.h.map(function (h) { return o[h] == null ? '' : o[h]; })); n++; return; }
       var id = String(x.row).replace(/@\d+$/, ''), was = Number((String(x.row).match(/@(\d+)$/) || [])[1]) - 1, isIt = function (r) { return s.v[r] && siteRowId_(s.v[r][0]) === id && siteCellT_(s.v[r][c]) === siteCellT_(x['new']); };
       r = was; if (!isIt(r)) for (r = 1; r < s.v.length; r++) if (isIt(r)) break;   // まず同じ行を見て、ずれていたら1列目の値で探す
       if (r >= s.v.length) { lost++; return; }   // そのあと手で直された所は、そのままにする
@@ -5303,8 +5320,8 @@ function siteMergeUndo_(b) {
     } catch (e) { lost++; }
   });
   Object.keys(sheets).forEach(function (k) { siteWrite_(sheets[k].sh, sheets[k].w); });
-  siteLogAdd_([[String(b.batch), now_(), by, from, to, 'siteundone', '', '', '', '', '', '']]); siteMergeClear_();
-  return { ok: true, n: n, lost: lost, from: from, to: to, zaizai: zaizai, dates: dates };
+  var at = now_(); siteLogAdd_(Object.keys(info).map(function (k) { return [k, at, by, info[k].from, info[k].to, 'siteundone', '', '', '', '', '', '']; })); siteMergeClear_();
+  var i0 = info[Object.keys(info)[0]]; return { ok: true, n: n, lost: lost, from: i0.from, to: i0.to, zaizai: zaizai, dates: dates };
 }
 function siteCellT_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm') : String(v == null ? '' : v); }
 function siteNot_(b) {   // 名前は似ているが別の現場。names のすべての組を覚える（undo で消す）
