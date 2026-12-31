@@ -377,6 +377,7 @@
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <script src="lib/app_base.js?v=1" defer></script>
+<script src="lib/shiji_pick.js?v=1" defer></script>
 </head>
 <body>
 
@@ -865,6 +866,7 @@ function addSite(data){
         <div class="field"><label>現場名</label><select data-site></select></div>
         <div class="field" data-order-wrap style="display:none;flex:0 0 130px;min-width:110px"><label>指示番号</label><input type="text" data-order list="zzOrderList" placeholder="例：第6回"></div>
       </div>
+      <div data-sj style="display:none;margin:-2px 0 10px"></div>
       <div class="addable"><input type="text" data-newsite placeholder="一覧に無い現場を追加"><button class="mini-btn" data-addsite>＋追加</button></div>
       <div class="sc-alloc" data-alloc><label class="lbl">この現場のぶん（スライダーで大まかに）</label>
         <div class="row"><input type="range" min="0" max="100" data-w><span class="read" data-read></span></div></div>
@@ -883,17 +885,27 @@ function wireSite(id){
   function fillSites(){ siteSel.innerHTML='<option value="">'+(d.cat?'現場を選ぶ…':'先に区分を選ぶ')+'</option>'+listSites().map(s=>`<option ${s===d.site?'selected':''}>${s}</option>`).join(''); }
   function syncTtl(){ ttl.textContent=d.site||d.contract||d.cat||'現場を選ぶ'; }
   const ordWrap=el.querySelector('[data-order-wrap]'), ordIn=el.querySelector('[data-order]');
-  function syncOrder(){ ordWrap.style.display=d.cat==='公共'?'':'none'; }   // 公共の案件だけ指示番号
+  function syncOrder(){ ordWrap.style.display=d.cat==='公共'?'':'none'; sjDraw(false); }   // 公共の案件だけ指示番号
+  /* 案件（指示書）に、この現場の指示があれば出す。fill＝現場を選んだときだけ、1つなら自動で入れる（あとから開いた記録は勝手に変えない） */
+  function sjDraw(fill){
+    const el2=el.querySelector('[data-sj]'), SP=window.ShijiPick, L=SP&&d.cat==='公共'&&d.site?SP.list({contract:d.contract,park:d.site}):[];
+    if(fill&&(!d.order||d.orderAuto)){ d.order=L.length===1?'第'+L[0].no+'回':''; d.orderAuto=L.length===1; ordIn.value=d.order; }
+    el2.style.display=L.length?'':'none'; if(!L.length) return;
+    const cur=SP.noOf(d.order), one=L.length===1&&cur===String(L[0].no);
+    el2.innerHTML='<div style="font-size:12.5px;color:var(--bark,#5B5750);margin-bottom:4px">'+(one?(d.orderAuto?'この現場の指示は1つなので、入れました':'この現場の指示'):'この現場の指示（押すと入ります）')+'</div><div style="display:flex;flex-wrap:wrap;gap:6px">'+L.slice(0,6).map(x=>`<button type="button" class="mini-btn" data-sjno="${esc(x.no)}" style="${cur===String(x.no)?'background:#214A37;color:#fff;border-color:#214A37;':''}white-space:normal;text-align:left">第${esc(x.no)}回${x.item?'　'+esc(String(x.item).slice(0,16)):''}</button>`).join('')+'</div>';
+    el2.querySelectorAll('[data-sjno]').forEach(b=>b.onclick=()=>{ d.order=SP.noOf(d.order)===b.dataset.sjno?'':'第'+b.dataset.sjno+'回'; d.orderAuto=false; ordIn.value=d.order; sjDraw(false); saveDraft(); });
+  }
   ordIn.value=d.order||''; syncOrder();
-  ordIn.oninput=()=>{ d.order=ordIn.value.trim(); saveDraft(); };
+  ordIn.oninput=()=>{ d.order=ordIn.value.trim(); d.orderAuto=false; sjDraw(false); saveDraft(); };
+  if(window.ShijiPick) ShijiPick.load().then(()=>{ if(sites[id]===d) sjDraw(false); });
   ordIn.onfocus=()=>{ $('#zzOrderList').innerHTML=zzOrdersFor(d.contract).map(x=>`<option value="${esc(x)}">`).join(''); };
   if(d.cat){ if(isContract(d.cat)){ conWrap.style.display=''; fillContracts(); } fillSites(); }
   syncTtl();
   catSel.onchange=()=>{ d.cat=catSel.value; d.contract=''; d.site=''; syncOrder();
     if(isContract(d.cat)){ conWrap.style.display=''; fillContracts(); siteSel.innerHTML='<option value="">先に委託を選ぶ</option>'; }
     else { conWrap.style.display='none'; fillSites(); } syncTtl(); saveDraft(); };
-  conSel.onchange=()=>{ d.contract=conSel.value; d.site=''; fillSites(); syncTtl(); saveDraft(); };
-  siteSel.onchange=()=>{ d.site=siteSel.value; syncTtl(); saveDraft(); };
+  conSel.onchange=()=>{ d.contract=conSel.value; d.site=''; fillSites(); syncTtl(); sjDraw(true); saveDraft(); };
+  siteSel.onchange=()=>{ d.site=siteSel.value; syncTtl(); sjDraw(true); saveDraft(); };
   el.querySelector('[data-addsite]').onclick=()=>{ const v=el.querySelector('[data-newsite]').value.trim(); if(!v) return;
     if(!d.cat){ toast('先に区分を選んでください',true); return; }
     if(isContract(d.cat)){ if(!d.contract){ toast('先に委託を選んでください',true); return; }
@@ -2044,7 +2056,7 @@ function ydFillLists(){
   const cs=ydContracts(), c=$('#ydContract').value;
   $('#ydCompanies').innerHTML=[...new Set(ydItems.map(r=>r.company).filter(Boolean))].map(x=>`<option value="${esc(x)}">`).join('');
   $('#ydSiteList').innerHTML=ydSitesOf(c).map(x=>`<option value="${esc(x)}">`).join('');
-  const ords=[]; ydItems.filter(r=>r.contract===c).sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>ydRoutesOf(r).forEach(x=>{ if(x.order&&!ords.includes(x.order)) ords.push(x.order); }));
+  const ords=window.ShijiPick&&c?ShijiPick.list({contract:c}).map(x=>'第'+x.no+'回'):[]; ydItems.filter(r=>r.contract===c).sort((a,b)=>String(b.date).localeCompare(String(a.date))).forEach(r=>ydRoutesOf(r).forEach(x=>{ if(x.order&&!ords.includes(x.order)) ords.push(x.order); }));
   $('#ydOrderList').innerHTML=ords.slice(0,30).map(x=>`<option value="${esc(x)}">`).join('');
   if(!cs.includes(c)&&c) cs.unshift(c);
 }
@@ -2053,7 +2065,9 @@ function ydContractOpts(sel){ const cs=ydContracts(); if(sel&&!cs.includes(sel))
 function ydRoutesHtml(){
   const rt=ydEd.routes.length?ydEd.routes:[{site:'',order:''}]; ydEd.routes=rt;
   $('#ydRoutes').innerHTML=rt.map((x,i)=>`<div class="yd-route"><input type="text" list="ydSiteList" data-rs="${i}" value="${esc(x.site)}" placeholder="路線名（例：高津6号線）"><input type="text" class="ord" list="ydOrderList" data-ro="${i}" value="${esc(x.order)}" placeholder="指示番号（例：第6回）">${rt.length>1?`<button type="button" data-rx="${i}" title="この路線を外す">✕</button>`:''}</div>`).join('');
-  $('#ydRoutes').querySelectorAll('[data-rs]').forEach(el=>el.oninput=()=>{ ydEd.routes[+el.dataset.rs].site=el.value.trim(); });
+  $('#ydRoutes').querySelectorAll('[data-rs]').forEach(el=>{ el.oninput=()=>{ ydEd.routes[+el.dataset.rs].site=el.value.trim(); };
+    el.onchange=()=>{ const r=ydEd.routes[+el.dataset.rs]; if(!r||r.order||!r.site||!window.ShijiPick) return; const L=ShijiPick.list({contract:$('#ydContract').value,park:r.site}); if(L.length!==1) return;   // その現場の指示が1つだけなら入れる
+      r.order='第'+L[0].no+'回'; const o=$('#ydRoutes').querySelector('[data-ro="'+el.dataset.rs+'"]'); if(o) o.value=r.order; toast('この現場の指示は1つなので、'+r.order+'を入れました'); }; });
   $('#ydRoutes').querySelectorAll('[data-ro]').forEach(el=>el.oninput=()=>{ ydEd.routes[+el.dataset.ro].order=el.value.trim(); });
   $('#ydRoutes').querySelectorAll('[data-rx]').forEach(el=>el.onclick=()=>{ ydEd.routes.splice(+el.dataset.rx,1); ydRoutesHtml(); });
 }
