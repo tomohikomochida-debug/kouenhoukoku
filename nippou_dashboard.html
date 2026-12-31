@@ -173,6 +173,7 @@ details.fd>.in{padding:0 16px 14px}
 .stb td div{border-radius:6px;padding:6px 0;line-height:1.2}.stb td small{display:block;white-space:nowrap;letter-spacing:-.02em;font-size:10px;color:var(--bark);font-weight:600}
 .stb td:last-child{font-weight:800;color:var(--leaf)}.stb tr{cursor:pointer}.stb tfoot td{border-top:2px solid var(--leaf);font-weight:800;padding:9px 2px}.stb tfoot tr{cursor:default}
 /* 請求の明細（BOARD用） */
+.bl select{font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);padding:9px 8px;width:100%;margin-top:3px}.bl .rf span{white-space:nowrap}.bl .pr{align-items:start}.bl .pr label{display:block;line-height:1.5}.bl .pr select,.bl .pr label>input{height:42px}.bl .rf{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:14px}
 .bl .rg{display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center}.bl input,.bl textarea{font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);padding:9px 10px;min-width:0;width:100%}
 .bl .qk{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.bl .qk button,.bl .sm{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:var(--leaf);cursor:pointer}
 .bl .pr{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}.bl .pr label{font-size:12px;font-weight:700;color:var(--bark)}.bl .pr input{margin-top:3px;text-align:right}
@@ -885,6 +886,7 @@ async function readBoard(file){
    数え方と行の形は lib/ninku_core.js の billDays・billRows。金額が入るので、ログインした親方・事務担当の画面にだけ出し、記録は社外秘のファイルに置く。
    出した日は「請求済み」になり、次からはチェックが外れて出る（同じ日を2回請求しないため）。取り消せる */
 let BL=null, BLWAIT='', BLNAMES={}; const BLS={};   // BLS＝書きかけ（画面を閉じても、読み直すまでは残る）
+const RATES=[0,10,15,20,25,30], RATE0=20, bFree=()=>BL.rfree||!RATES.includes(BL.rate);   // 諸経費の選択肢と、基本の割合（前に出した現場は、前と同じ割合から始める）
 const bNum=v=>{ const n=Number(String(v==null?'':v).normalize('NFKC').replace(/[^\d.]/g,'')); return isFinite(n)?n:0; }, bCom=v=>v?Number(v).toLocaleString():'';
 const bRange=b=>`${b.from.slice(0,4)===b.to.slice(0,4)?'':b.from.slice(0,4)+'年'}${md(b.from)}${b.from===b.to?'':'〜'+md(b.to)}（${yen(b.amount)}・税抜）`;
 const billsOf=o=>{ if(!ADM()||!MN.bills||!o) return []; const rs=NC.resolver([],KD.aliases); return MN.bills.filter(b=>!b.off&&(b.g===o.key||(o.type==='site'&&rs.site(b.site)===o.name))).sort((a,b)=>a.to<b.to?1:-1); };
@@ -897,7 +899,7 @@ function openBill(g,old){
   else if(!BLS[g]||BLS[g].done){
     const L=lastBill(o), p=(L||(MN.bills||[]).filter(b=>!b.off).sort((a,b)=>a.at<b.at?1:-1)[0]||{}).data||(MN.billSet?{labor:MN.billSet.labor,rate:MN.billSet.rate,waste:{p:MN.billSet.waste}}:{}), f=$id('pFrom').value, t=$id('pTo').value, ds=Object.keys(o.days).sort(), end=ds[ds.length-1]||today();
     let from=f||(L?NC.addDays(L.to,1):curFY+'-04-01'), to=t||(end<=today()?end:today()); if(to<from) to=today()<from?from:today();
-    BLS[g]={g,id:'',from,to,labor:p.labor||0,rate:p.rate||0,over:!!(L&&p.over),waste:{on:L?!!(p.waste&&p.waste.on):true,p:(p.waste||{}).p||0},extra:[],e:{}};
+    BLS[g]={g,id:'',from,to,labor:p.labor||0,rate:L&&p.rate!=null?p.rate:RATE0,over:!!(L&&p.over),waste:{on:L?!!(p.waste&&p.waste.on):true,p:(p.waste||{}).p||0},extra:[],e:{}};
   }
   BL=BLS[g]; showModal('<div class="bl" id="bl"></div>',true); drawBill();
 }
@@ -913,7 +915,7 @@ function drawBill(){
    <div class="qk">${L.length?`<button data-q="next">前の続き</button>`:''}<button data-q="this">今月</button><button data-q="last">先月</button><button data-q="fy">今年度</button></div>`
    +(L.length?`<div class="why">前に出した分：${bRange(L[0])}</div>`:'')+(BL.done?`<div class="why"><b>出した明細を開いています。</b>直してもう一度出すと、上書きします。</div>`:'')
    +(left.length?`<div class="why"><b>この期間より前に、請求していない日があります：</b>${left.slice(0,6).map(md).join('・')}${left.length>6?' ほか'+(left.length-6)+'日':''}</div>`:'')
-   +`<div class="pr"><label>1人工の単価（円）<input data-b="labor" inputmode="numeric" value="${bCom(BL.labor)}"></label><label>諸経費（小計の何％）<input data-b="rate" inputmode="decimal" value="${BL.rate||''}"></label></div>`
+   +`<div class="pr"><label>1人工の単価（円）<input data-b="labor" inputmode="numeric" value="${bCom(BL.labor)}"></label><div><label>諸経費<select data-b="rsel">${RATES.map(r=>`<option value="${r}"${!bFree()&&BL.rate===r?' selected':''}>${r?r+'％'+(r===RATE0?'（基本）':''):'なし'}</option>`).join('')}<option value="x"${bFree()?' selected':''}>ほかの割合</option></select></label>${bFree()?`<div class="rf"><span>小計の</span><input data-b="rate" inputmode="decimal" value="${BL.rate||''}" aria-label="諸経費の割合">％</div>`:''}</div></div>`
    +`<div class="h3"><span>作業（${D.length}日）</span></div><div class="why" id="blN" style="margin:0 0 6px" hidden></div>`
    +(wait?'<div class="note">前の年度の日報を読み込んでいます…</div>':'')
    +(D.length?D.map((d,i)=>`<div class="bd${d.on?'':' off'}" data-i="${i}"><input type="checkbox" data-r="on"${d.on?' checked':''} aria-label="${md(d.date)}を入れる"><div><div class="nm"><b>${md(d.date)}</b><textarea rows="1" data-r="name" aria-label="品名">${attr(d.name)}</textarea></div><div class="qt"><input data-r="q" inputmode="decimal" value="${d.q}" aria-label="人工">人工${d.paid?`<span class="chip thin">請求済み</span>`:''}${d.one?`<span class="chip one">単発</span>`:''}<b data-m>${yen(d.q*BL.labor)}</b></div>
@@ -936,7 +938,7 @@ function sumBill(N){   // 金額の所だけ書き直す（入力中の欄はそ
   el.querySelectorAll('.bd[data-x]').forEach(x=>{ const e=BL.extra[+x.dataset.x]; x.querySelector('[data-m]').textContent=yen((e.q||0)*(e.p||0)); });
   $id('blW').textContent=yen((N.waste.q||0)*(N.waste.p||0)); $id('blV').textContent=BL.waste.hand?'':`${N.vis}回入ったので、1回1台で入れています。`; const wq=el.querySelector('[data-b="wq"]'); if(!BL.waste.hand&&document.activeElement!==wq) wq.value=N.waste.q||'';
   wq.closest('.bd').classList.toggle('off',!BL.waste.on);
-  $id('blT').innerHTML=`<tr><td>小計（${r.ninku}人工）</td><td>${yen(r.sub)}</td></tr><tr><td>諸経費${BL.rate?'（'+BL.rate+'％）':''}</td><td>${yen(r.fee)}</td></tr><tr><td>税抜</td><td>${yen(r.total)}</td></tr><tr class="tt"><td>税込（10％）</td><td>${yen(r.all)}</td></tr>`;
+  $id('blT').innerHTML=`<tr><td>小計（${r.ninku}人工）</td><td>${yen(r.sub)}</td></tr><tr><td>諸経費${BL.rate?'（'+BL.rate+'％）':'なし'}</td><td>${yen(r.fee)}</td></tr><tr><td>税抜</td><td>${yen(r.total)}</td></tr><tr class="tt"><td>税込（10％）</td><td>${yen(r.all)}</td></tr>`;
 }
 async function nameBill(D){   // 品名の下書き（手で直した行は変えない。使えなくても、日報の言葉をつないだ品名で出せる）
   const g=BL.g, need=D.filter(d=>d.auto&&d.works.length&&BLNAMES[g+'|'+d.k]===undefined), note=t=>{ const n=$id('blN'); if(n){ n.hidden=!t; n.textContent=t||''; } }; if(!need.length) return;
@@ -950,6 +952,7 @@ function billEdit(e){
   if(!BL||!e.target.closest('#bl')) return; const x=e.target, v=x.value, b=x.dataset.b, row=x.closest('.bd'), fin=e.type==='change';
   if(b==='from'||b==='to'){ if(!fin||!v||v===BL[b]) return; BL[b]=v; if(BL.from>BL.to) BL[b==='from'?'to':'from']=v; drawBill(); return; }
   if(b==='labor') BL.labor=bNum(v); else if(b==='rate') BL.rate=Math.min(100,bNum(v)); else if(b==='wp') BL.waste.p=bNum(v); else if(b==='wq'){ BL.waste.q=bNum(v); BL.waste.hand=true; } else if(b==='won') BL.waste.on=x.checked;
+  else if(b==='rsel'){ if(!fin) return; BL.rfree=v==='x'; if(v!=='x') BL.rate=+v; drawBill(); if(BL.rfree){ const i=$id('bl').querySelector('[data-b="rate"]'); i.focus(); i.select(); } return; }
   else if(b==='over'){ BL.over=x.checked; Object.values(BL.e).forEach(q=>delete q.q); drawBill(); return; }
   else if(x.dataset.r){ const d=billDaysNow()[+row.dataset.i], q=BL.e[d.k]=BL.e[d.k]||{}, k=x.dataset.r; if(k==='on') q.on=x.checked; else if(k==='q') q.q=bNum(v); else { if(v===d.name) return; q.name=v; bGrow(x); } }
   else if(x.dataset.x1){ const q=BL.extra[+row.dataset.x], k=x.dataset.x1; q[k]=k==='q'||k==='p'?bNum(v):v; if(k==='n') bGrow(x); }
@@ -973,7 +976,7 @@ document.addEventListener('click',e=>{
 });
 function copyText(t){ const old=()=>{ const a=document.createElement('textarea'); a.value=t; a.style.cssText='position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.select(); a.setSelectionRange(0,t.length); const ok=document.execCommand('copy'); a.remove(); if(!ok) throw new Error('コピーできませんでした。「CSVで保存する」を使ってください'); }; return navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t).catch(old):Promise.resolve().then(old); }
 async function outBill(how,btn){
-  const B=BL, N=billNow(), r=N.R, o=bG(), on=N.days.filter(d=>d.on&&d.q>0), lack=[!on.length&&!r.sub&&'請求する日',on.length&&!B.labor&&'1人工の単価',on.some(d=>!d.name.trim())&&md(on.find(d=>!d.name.trim()).date)+'の品名',B.waste.on&&N.waste.q>0&&!B.waste.p&&'残材処分費の単価（いらなければチェックを外す）',B.extra.some(x=>!x.n.trim()!==!(x.p>0))&&'足した行の品名と単価'].filter(Boolean);
+  const B=BL, N=billNow(), r=N.R, o=bG(), on=N.days.filter(d=>d.on&&d.q>0), lack=[!on.length&&!r.sub&&'請求する日',on.length&&!B.labor&&'1人工の単価',B.rfree&&!B.rate&&'諸経費の割合（いらなければ「なし」を選ぶ）',on.some(d=>!d.name.trim())&&md(on.find(d=>!d.name.trim()).date)+'の品名',B.waste.on&&N.waste.q>0&&!B.waste.p&&'残材処分費の単価（いらなければチェックを外す）',B.extra.some(x=>!x.n.trim()!==!(x.p>0))&&'足した行の品名と単価'].filter(Boolean);
   if(lack.length){ toast(lack[0]+'を入れてください'); return; }
   const cell=v=>{ v=String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
   await busyBtn(btn,async()=>{
