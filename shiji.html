@@ -30,6 +30,8 @@ h2{font-size:18px;margin:0 0 4px;color:var(--leaf)}
 .sec{font-size:13px;font-weight:700;color:var(--bark);margin:16px 0 6px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 label.lbl{display:block;font-size:13px;font-weight:700;color:var(--bark);margin:12px 0 5px}
 input[type=text],input[type=date],textarea,select{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:48px;text-align:left}   /* iPhoneでは日付の欄だけ横にはみ出すため */
+input::-webkit-date-and-time-value{text-align:left}
 textarea{min-height:70px;resize:vertical;line-height:1.6}
 input:focus,textarea:focus,select:focus{outline:2px solid var(--leaf);outline-offset:1px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:15px;font-weight:700;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;min-height:44px;cursor:pointer;text-decoration:none}
@@ -93,10 +95,14 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
 /* 読み込み */
 .modal-bg{position:fixed;inset:0;background:rgba(34,35,31,.45);z-index:50;display:none;align-items:flex-end;justify-content:center}
 .modal-bg.show{display:flex}
-.modal{background:var(--paper);width:100%;max-width:760px;max-height:94vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+.modal{background:var(--paper);width:100%;max-width:760px;max-height:94vh;max-height:94dvh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+/* 窓を開いている間は、後ろの画面を止める（iPhoneで後ろだけが動いて、窓がスクロールできなくなるため） */
+body.lock{position:fixed;left:0;right:0;width:100%;overflow:hidden}
+/* 下のボタンはいつも見えるように */
+.foot{position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));margin:14px -16px calc(-18px - env(safe-area-inset-bottom));padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--line);z-index:2}
 .modal h3{margin:0 0 6px;font-size:18px;color:var(--leaf)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
-@media (max-width:520px){.grid2{grid-template-columns:1fr}}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px}
+@media (max-width:520px){.grid2{grid-template-columns:minmax(0,1fr)}}
 .thumb{width:100%;max-height:260px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;display:block;margin-top:8px}
 .note{font-size:13px;border-radius:8px;padding:8px 10px;margin-top:8px}
 .note.ai{background:var(--wait-bg);color:var(--wait)}
@@ -227,8 +233,14 @@ $('meBtn').onclick = () => chooseName();
 
 /* ============ モーダル ============ */
 let modalHandler = null;
-function openModal(html, handler) { $('modal').innerHTML = html; modalHandler = handler; $('modalBg').classList.add('show'); $('modal').scrollTop = 0; }
-function closeModal() { $('modalBg').classList.remove('show'); $('modal').innerHTML = ''; modalHandler = null; }
+let lockY = -1;   // 後ろの画面を止めた時の位置（-1＝止めていない）
+function lockBody(on) {
+  const b = document.body;
+  if (on && lockY < 0) { lockY = window.scrollY; b.style.top = -lockY + 'px'; b.classList.add('lock'); }
+  else if (!on && lockY >= 0) { const y = lockY; lockY = -1; b.classList.remove('lock'); b.style.top = ''; window.scrollTo(0, y); }
+}
+function openModal(html, handler) { lockBody(true); $('modal').innerHTML = html; modalHandler = handler; $('modalBg').classList.add('show'); $('modal').scrollTop = 0; }
+function closeModal() { $('modalBg').classList.remove('show'); $('modal').innerHTML = ''; modalHandler = null; lockBody(false); }
 $('modal').addEventListener('click', e => { if (modalHandler) modalHandler(e); });
 
 /* ============ データ ============ */
@@ -599,7 +611,7 @@ function openForm(v, ctx) {
     <div><label class="lbl" for="f_target">作業対象箇所・メモ</label><textarea id="f_target">${esc(v.target || '')}</textarea>${was('target')}</div>
     ${F('boss', '監督員')}
     <div id="fMsg"></div>
-    <div class="row2" style="margin-top:14px">
+    <div class="row2 foot">
       <button class="btn" data-act="cancel">${left ? 'この1枚を飛ばす' : 'やめる'}</button>
       <button class="btn primary" data-act="save">${sw ? 'この指示書に差し替える' : isNew ? 'この内容で登録する' : '直す'}</button>
     </div>`, async e => {
