@@ -50,6 +50,17 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--leaf);outline-of
 .pill.s-wait{background:var(--wait-bg);color:var(--wait)}
 .pill.s-bad{background:var(--bad-bg);color:var(--bad)}
 .pill.s-done{background:var(--leaf);color:#fff}
+/* 折りたたみ・抜けの知らせ・日報 */
+details.fold{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+details.fold>summary{cursor:pointer;font-size:13.5px;font-weight:700;color:var(--bark);min-height:32px;display:flex;align-items:center;gap:6px;list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:'▸'}details.fold[open]>summary::before{content:'▾'}
+.card>details.fold:first-child{border-top:0;margin-top:0;padding-top:0}
+.gap{font-size:13px;font-weight:700;color:var(--wait);background:var(--wait-bg);border-radius:8px;padding:6px 10px;margin-top:7px;overflow-wrap:anywhere}
+.day{border-top:1px solid var(--line);padding:9px 0;display:flex;gap:10px;justify-content:space-between;align-items:flex-start}
+.day:first-child{border-top:none}.day .l{min-width:0;overflow-wrap:anywhere}.day .t{font-size:14.5px;font-weight:700}.day .s{font-size:12.5px;color:var(--bark)}
+.cand{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.was{font-size:12px;color:var(--wait);margin-top:3px;overflow-wrap:anywhere}
 /* 指示の一覧 */
 .sj{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 13px;margin-bottom:8px;cursor:pointer;box-shadow:var(--shadow)}
 .sj .top{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
@@ -91,9 +102,9 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .note.ai{background:var(--wait-bg);color:var(--wait)}
 .note.ok{background:var(--leaf-soft);color:var(--leaf)}
 .note.ng{background:var(--bad-bg);color:var(--bad)}
-.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 10px 9px 18px;border-radius:999px;font-size:14px;z-index:60;display:none;align-items:center;gap:12px;max-width:calc(100vw - 24px);box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 10px 9px 18px;border-radius:999px;font-size:14px;z-index:60;display:none;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 24px);box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .toast.show{display:flex}
-.toast button{background:#fff;color:var(--ink);border:0;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.toast button{flex:none;white-space:nowrap;background:#fff;color:var(--ink);border:0;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
 .spin{display:inline-block;width:16px;height:16px;border:2px solid rgba(0,0,0,.2);border-top-color:var(--leaf);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-3px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .empty{color:var(--bark);text-align:center;padding:18px 10px;font-size:14px}
@@ -121,9 +132,15 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
       <div class="sum" id="sum"></div>
       <button class="btn primary block" type="button" id="addBtn" style="margin-top:12px">＋ 指示書を読み込む（PDF・写真）</button>
       <input type="file" id="fileIn" accept="application/pdf,image/*" multiple hidden>
-      <p class="hint">報告書（公園報告）・写真（工事写真）・処分伝票（残材処分）・交通誘導員は、<b>委託と指示番号</b>が同じものを自動で集めます。</p>
+      <input type="file" id="swapIn" accept="application/pdf,image/*" hidden>
+      <details class="fold" data-fold="how"><summary>しくみ・使い方</summary>
+        <p class="hint">①届いた指示書を読み込む　②各アプリで「指示を選ぶ」　③ここで、そろったかを見る</p>
+        <p class="hint">報告書・写真・処分伝票・交通誘導員は<b>指示番号</b>で集めます。番号がなくても、<b>公園名と日付</b>から指示が1つに決まれば自動でつながります。</p>
+        <p class="hint">日報は、いつもどおり書くだけです。どの公園の、いつの作業かを見て、指示ごとに作業日と人工を集めます。</p>
+      </details>
     </div>
     <div class="chips" id="fChips"></div>
+    <p class="hint" id="npSt" style="margin:8px 2px 0" hidden></p>
     <div id="sjList" style="margin-top:10px"><div class="empty"><span class="spin"></span> 読み込み中…</div></div>
   </section>
 
@@ -141,7 +158,7 @@ dl.info dd{margin:0;min-width:0;overflow-wrap:anywhere}
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbzCkxdDCT3hnSEbtpcbQcvOcsehvX5pLUzZ8xFBIxQ40qvRmwmnixJ3q_vEr7X0v-vm7A/exec';   // 現場アプリGAS（共通）
 const MASTERS_URL = 'https://script.google.com/macros/s/AKfycbz2iP9eN-79vKTgOvfY6_Vd9rJZ9IMuz4ILkrxE79Muqq0pvTZAAhBG3cMXpZV6ZU1-/exec';   // 名簿
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
-const LS = { me: 'dandori_me', cache: 'shiji_cache', contract: 'shiji_contract', fy: 'shiji_fy', filter: 'shiji_filter' };
+const LS = { me: 'dandori_me', cache: 'shiji_cache', contract: 'shiji_contract', fy: 'shiji_fy', filter: 'shiji_filter', np: 'shiji_nippou_', fold: 'shiji_fold' };
 const NET_ERR = '電波を確認して、もう一度お試しください';
 
 /* ============ 小道具 ============ */
@@ -158,7 +175,7 @@ const NOW = new Date();
 const FY_NOW = NOW.getMonth() >= 3 ? NOW.getFullYear() : NOW.getFullYear() - 1;
 const reiwa = fy => '令和' + (fy - 2018) + '年度';
 const ckey = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s・･,，、。\-－_/／（）()「」]/g, '');
-const noOf = s => { const m = String(s == null ? '' : s).normalize('NFKC').match(/(\d+)/); return m ? String(Number(m[1])) : ''; };
+const noOf = s => { const t = String(s == null ? '' : s).normalize('NFKC'), m = t.match(/(\d+)\s*回/) || t.match(/\d{6,}\s*[-‐–—_\/]\s*(\d{1,4})(?!\d)/) || t.match(/指示\D{0,4}(\d+)/) || t.match(/(\d+)/); return m ? String(Number(m[1])) : ''; };
 function ymdOf(s) {
   const t = String(s || '').normalize('NFKC').replace(/\s/g, ''); let m;
   if ((m = t.match(/令和(\d+|元)年(\d+)月(\d+)日?/))) return (2018 + (m[1] === '元' ? 1 : +m[1])) + '-' + p2(m[2]) + '-' + p2(m[3]);
@@ -215,24 +232,49 @@ function closeModal() { $('modalBg').classList.remove('show'); $('modal').innerH
 $('modal').addEventListener('click', e => { if (modalHandler) modalHandler(e); });
 
 /* ============ データ ============ */
-let ITEMS = [], LINKS = {}, CONTRACTS = [], ADMINS = ['親方'];
+let ITEMS = [], LINKS = {}, CONTRACTS = [], ADMINS = ['親方'], LOOSE = [], SITES = [];
+let NP = null, NPST = '';   // 日報から集めた分（年度ごと）。NPST：読み込み中・読めなかったときの一言
 let CONTRACT = lsGet(LS.contract, ''), FY = lsGet(LS.fy, FY_NOW), FILTER = lsGet(LS.filter, 'all'), CUR = null;
 const isAdmin = () => ADMINS.includes(me());
 async function load(quiet) {
   try {
     const r = await getJSON(GAS_URL + '?app=shiji&action=data');
     if (!r.ok) throw new Error(/unknown action/.test(r.error || '') ? '共通GASの更新がまだです（数分で反映されます）' : r.error);
-    ITEMS = r.items || []; LINKS = r.links || {}; CONTRACTS = r.contracts || []; if (r.admins) ADMINS = r.admins;
-    lsSet(LS.cache, { ITEMS, LINKS, CONTRACTS, ADMINS });
+    ITEMS = r.items || []; LINKS = r.links || {}; CONTRACTS = r.contracts || []; LOOSE = r.loose || []; SITES = r.sites || []; if (r.admins) ADMINS = r.admins;
+    lsSet(LS.cache, { ITEMS, LINKS, CONTRACTS, ADMINS, LOOSE, SITES });
     $('errBanner').style.display = 'none';
   } catch (e) {
     const c = lsGet(LS.cache, null);
-    if (c) { ({ ITEMS, LINKS, CONTRACTS } = c); ADMINS = c.ADMINS || ADMINS; if (!quiet) toast('前回のデータを表示しています（' + NET_ERR + '）'); }
+    if (c) { useCache(c); if (!quiet) toast('前回のデータを表示しています（' + NET_ERR + '）'); }
     else showError('指示の一覧を読み込めませんでした。' + (e.message && !/fetch|abort/i.test(e.message) ? e.message : NET_ERR));
   }
   if (!CONTRACT || !allContracts().includes(CONTRACT)) CONTRACT = bestContract();
   if (CUR) CUR = ITEMS.find(x => x.id === CUR.id) || null;
+  render(); loadNp();
+}
+function useCache(c) { ({ ITEMS, LINKS, CONTRACTS } = c); ADMINS = c.ADMINS || ADMINS; LOOSE = c.LOOSE || []; SITES = c.SITES || []; }
+/* 日報は読むのに少し時間がかかるので、指示の一覧を先に出してから足す。前に読んだ分は端末に控えておく */
+let npSeq = 0;
+async function loadNp() {
+  const fy = +FY, my = ++npSeq; if (!NP || NP.fy !== fy) NP = lsGet(LS.np + fy, null);
+  if (!ITEMS.some(x => +x.fy === fy)) { NP = null; NPST = ''; return render(); }
+  NPST = '日報を読んでいます…'; render();
+  try {
+    const r = await getJSON(GAS_URL + '?app=shiji&action=nippou&fy=' + fy, 60000); if (my !== npSeq) return;
+    if (!r.ok) throw new Error(r.error || ''); NP = r; lsSet(LS.np + fy, r); NPST = '';
+  } catch (e) { if (my !== npSeq) return; NPST = NP ? '日報は前に読んだ分を出しています（' + NET_ERR + '）' : '日報を読めませんでした（' + NET_ERR + '）'; }
   render();
+}
+const npOf = x => (NP && NP.fy === +x.fy && NP.by && NP.by[x.id]) || null;
+const daysAgo = d => Math.floor((new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate()) - new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10))) / 864e5);
+/* 抜けの知らせ：日報では作業しているのに、報告書・写真がないもの。作業の途中で騒がないよう、報告書は最後の作業から3日、写真は翌日から */
+function gapsOf(x) {
+  if (x.state === '提出済') return []; const n = npOf(x), l = linkOf(x) || { reports: [], photos: 0 }, g = [];
+  if (n) {
+    const ago = daysAgo(n.last), no = [!l.reports.length && ago >= 3 && '報告書', !l.photos && x.skip !== 'photos' && ago >= 1 && '写真'].filter(Boolean);
+    if (no.length) g.push('日報では' + md(n.last) + 'まで作業。' + no.join('と') + 'がまだありません');
+  } else if (NP && NP.fy === +x.fy && !NPST && l.reports.some(r => r.date && daysAgo(r.date) >= 3)) g.push('報告書はありますが、日報が見つかりません（日報の現場名を確かめてください）');
+  return g;
 }
 function allContracts() {
   const s = new Set(CONTRACTS);
@@ -252,14 +294,15 @@ function statusOf(x) {
   if (x.state === '直してほしい') return { k: 'bad', t: '直してほしい' };
   if (x.state === '確認待ち') return { k: 'wait', t: '親方の確認待ち' };
   const l = linkOf(x);
-  if (!l || (!l.reports.length && !l.photos && !l.slips && !l.yudo)) return { k: 'none', t: '未着手' };
-  if (l.reports.length && l.photos) return { k: 'ready', t: '報告書・写真あり' };
+  if (!npOf(x) && (!l || (!l.reports.length && !l.photos && !l.slips && !l.yudo))) return { k: 'none', t: '未着手' };
+  if (l && l.reports.length && (l.photos || x.skip === 'photos')) return { k: 'ready', t: '報告書・写真あり' };
   return { k: 'work', t: '作業中' };
 }
-const FILTERS = [['all', '全部'], ['todo', 'まだ出していない'], ['wait', '確認待ち'], ['bad', '直してほしい'], ['done', '提出済']];
+const FILTERS = [['all', '全部'], ['todo', 'まだ出していない'], ['gap', '抜けあり'], ['wait', '確認待ち'], ['bad', '直してほしい'], ['done', '提出済']];
 function passFilter(x) {
   const s = statusOf(x).k;
   if (FILTER === 'todo') return s !== 'done';
+  if (FILTER === 'gap') return gapsOf(x).length > 0;
   if (FILTER === 'wait') return s === 'wait';
   if (FILTER === 'bad') return s === 'bad';
   if (FILTER === 'done') return s === 'done';
@@ -278,6 +321,7 @@ function render() {
   const list = ITEMS.filter(x => x.contract === CONTRACT && +x.fy === +FY).sort((a, b) => (+a.no || 0) - (+b.no || 0));
   const cnt = k => list.filter(x => statusOf(x).k === k).length;
   const notYet = list.length - cnt('done');
+  $('npSt').hidden = !NPST; $('npSt').textContent = NPST;
   $('sum').innerHTML = `<div><b>${list.length}</b><span>指示</span></div><div><b>${notYet}</b><span>未提出</span></div><div><b>${cnt('wait')}</b><span>確認待ち</span></div><div><b>${cnt('done')}</b><span>提出済</span></div>`;
   $('fChips').innerHTML = FILTERS.map(([k, t]) => `<button type="button" class="chip${FILTER === k ? ' on' : ''}" data-f="${k}">${t}<b>${list.filter(x => passFilterK(x, k)).length}</b></button>`).join('');
   const shown = list.filter(passFilter);
@@ -291,22 +335,72 @@ function render() {
     h += `<div class="sec"><span>指示書が未登録の記録（${orphans.length}件）</span></div><p class="hint" style="margin:-2px 0 8px">報告書・伝票などに指示番号は入っていますが、指示書がまだ登録されていません。登録すると、提出の確認ができるようになります。</p>`;
     h += orphans.map(l => `<button type="button" class="sj orphan" data-orphan="${esc(l.no)}"><div class="top"><div class="nm"><span class="no">第${esc(l.no)}回</span>${esc(l.parks.join('・') || '（公園名なし）')}</div><span class="pill s-none">指示書なし</span></div>${linksHtml(l)}<div class="sub" style="margin-top:6px">押すと、この番号で指示書を登録します</div></button>`).join('');
   }
-  $('sjList').innerHTML = h;
+  if (FILTER === 'all' || FILTER === 'todo') h += looseHtml();
+  $('sjList').innerHTML = h; bindFolds($('sjList'));
 }
+/* どの指示か決まっていない記録・日報（人が選ぶ）と、指示書のない公園の日報 */
+const inCon = c => !c || ckey(c) === ckey(CONTRACT) || (ckey(c).length >= 4 && ckey(CONTRACT).includes(ckey(c)));
+const shortNo = id => { const x = ITEMS.find(i => i.id === id); return x ? '第' + x.no + '回' : ''; };
+const looseT = r => r.kind === 'kai' ? '📷 写真 ' + r.n + '枚（' + r.name + '）' + (r.park ? '　' + r.park : '') : '📄 報告書　' + r.park;
+function candHtml(key, cands) {
+  return `<div class="cand">${(cands || []).map(id => `<button type="button" class="btn sm" data-tie="${esc(key)}" data-to="${esc(id)}">${esc(shortNo(id))}に入れる</button>`).join('')}<button type="button" class="btn sm" data-tiepick="${esc(key)}">ほかの指示を選ぶ</button><button type="button" class="btn sm" data-tie="${esc(key)}" data-to="-">どの指示でもない</button></div>`;
+}
+const foldHtml = (id, t, body) => `<details class="fold" data-fold="${id}"><summary>${t}</summary>${body}</details>`;
+const dayHtml = (d, btn) => `<div class="day"><div class="l"><div class="t">${esc(md(d.date))}　${d.n}人工</div><div class="s">${esc(d.names.join('・'))}${d.est.length ? '（日報なし：' + esc(d.est.join('・')) + '）' : ''}</div>${d.works.length ? `<div class="s">${esc(d.works.join('／'))}</div>` : ''}</div>${btn || ''}</div>`;
+function looseHtml() {
+  if (!ITEMS.some(x => x.contract === CONTRACT && +x.fy === +FY)) return '';
+  const np = NP && NP.fy === +FY ? NP : { amb: [], none: [], off: [] };
+  const rec = LOOSE.filter(r => !r.off && inCon(r.contract) && (!r.date || fyOf(r.date) === +FY)), amb = np.amb.filter(r => inCon(r.contract)), none = np.none.filter(r => inCon(r.contract));
+  const off = LOOSE.filter(r => r.off && inCon(r.contract)).map(r => ({ key: r.key, t: looseT(r) + (r.date ? '　' + md(r.date) : '') })).concat((np.off || []).map(r => ({ key: r.key, t: '👷 日報　' + md(r.date) + '　' + r.site })));
+  let h = '';
+  if (rec.length + amb.length) h += '<div class="card">' + foldHtml('loose', `どの指示か決まっていない記録（${rec.length + amb.length}件）`,
+    amb.map(r => `<div class="day"><div class="l"><div class="t">👷 日報　${esc(md(r.date))}　${esc(r.site)}　${r.n}人工</div><div class="s">${esc(r.names.join('・'))}${r.works.length ? '｜' + esc(r.works.join('／')) : ''}</div>${candHtml(r.key, r.cands)}</div></div>`).join('') +
+    rec.map(r => `<div class="day"><div class="l"><div class="t">${esc(looseT(r))}</div><div class="s">${r.date ? esc(md(r.date)) : '実施日なし'}${r.by ? '　' + esc(r.by) : ''}</div>${candHtml(r.key, r.cands)}</div></div>`).join('')) + '</div>';
+  if (none.length) h += '<div class="card">' + foldHtml('none', `日報はあるのに、指示書がない公園（${none.length}か所）`, '<p class="hint">指示書を読み込むと、自動でつながります。</p>' +
+    none.map(r => `<div class="day"><div class="l"><div class="t">${esc(r.site)}</div><div class="s">${esc(md(r.first))}${r.last !== r.first ? '〜' + esc(md(r.last)) : ''}</div></div><span class="n">${r.days}日・${r.n}人工</span></div>`).join('')) + '</div>';
+  if (off.length) h += '<div class="card">' + foldHtml('off', `「どの指示でもない」にした記録（${off.length}件）`, off.map(r => `<div class="day"><div class="l"><div class="t">${esc(r.t)}</div></div><button type="button" class="btn sm" data-tie="${esc(r.key)}" data-to="">戻す</button></div>`).join('')) + '</div>';
+  return h;
+}
+const fyOf = d => +d.slice(0, 4) - (+d.slice(5, 7) < 4 ? 1 : 0);
+/* 折りたたみ：開け閉めを端末に覚えておく */
+function bindFolds(root) {
+  const m = lsGet(LS.fold, {}); root.querySelectorAll('details[data-fold]').forEach(d => { d.open = !!m[d.dataset.fold]; d.ontoggle = () => { const n = lsGet(LS.fold, {}); n[d.dataset.fold] = d.open ? 1 : 0; lsSet(LS.fold, n); }; });
+}
+/* 記録を指示に結びつける（to：指示のID／-＝どの指示でもない／空＝自動に戻す） */
+async function setTie(key, to) {
+  if (!me()) return chooseName(() => setTie(key, to));
+  document.querySelectorAll('[data-tie],[data-tiepick]').forEach(b => b.disabled = true);
+  try {
+    const r = await postJSON({ app: 'shiji', mode: 'tie', key, shijiId: to, by: me() }); if (!r.ok) throw new Error(r.error || '');
+    const label = to === '-' ? '記録を外した' : to ? shortNo(to) + 'に入れた' : '自動に戻した';
+    pushUndo(label, async () => { const u = await postJSON({ app: 'shiji', mode: 'tie', key, shijiId: r.prev, by: me() }); if (!u.ok) throw new Error(u.error || ''); });
+    toast(to === '-' ? '外しました' : to ? shortNo(to) + 'に入れました' : '自動に戻しました', true); await load(true);
+  } catch (e) { document.querySelectorAll('[data-tie],[data-tiepick]').forEach(b => b.disabled = false); toast('できませんでした：' + (e.message || NET_ERR)); }
+}
+function pickTie(key) {
+  const L = ITEMS.filter(x => x.contract === CONTRACT && +x.fy === +FY).sort((a, b) => (+a.no || 0) - (+b.no || 0));
+  openModal('<h3>どの指示に入れますか</h3>' + L.map(x => `<button type="button" class="sj" data-id="${esc(x.id)}"><div class="nm"><span class="no">第${esc(x.no)}回</span>${esc(x.park)}</div><div class="sub">${x.date ? '指示 ' + esc(md(x.date)) + '　' : ''}${esc(x.item || '')}</div></button>`).join('') + '<button class="btn block" data-act="close">やめる</button>',
+    e => { const b = e.target.closest('button'); if (!b) return; closeModal(); if (b.dataset.id) setTie(key, b.dataset.id); });
+}
+document.querySelector('main').addEventListener('click', e => {
+  const t = e.target.closest('[data-tie]'); if (t) { e.stopPropagation(); return setTie(t.dataset.tie, t.dataset.to); }
+  const p = e.target.closest('[data-tiepick]'); if (p) { e.stopPropagation(); pickTie(p.dataset.tiepick); }
+});
 function passFilterK(x, k) { const keep = FILTER; FILTER = k; const r = passFilter(x); FILTER = keep; return r; }
-function linksHtml(l, st) {
+function linksHtml(l, st, x) {
   const L = l || { reports: [], photos: 0, slips: 0, yudo: 0 };
   const warn = st && st.k !== 'none' && st.k !== 'done';
-  return `<div class="links"><span class="lk ${L.reports.length ? 'on' : warn ? 'miss' : ''}">📄 報告書 ${L.reports.length}</span><span class="lk ${L.photos ? 'on' : warn ? 'miss' : ''}">📷 写真 ${L.photos}</span><span class="lk ${L.slips ? 'on' : ''}">🧾 処分伝票 ${L.slips}</span><span class="lk ${L.yudo ? 'on' : ''}">🦺 誘導員 ${L.yudo}</span></div>`;
+  const n = x && npOf(x);
+  return `<div class="links">${x ? `<span class="lk ${n ? 'on' : ''}">👷 日報 ${n ? n.days.length + '日・' + n.n + '人工' : 0}</span>` : ''}<span class="lk ${L.reports.length ? 'on' : warn ? 'miss' : ''}">📄 報告書 ${L.reports.length}</span><span class="lk ${L.photos ? 'on' : warn && !(x && x.skip === 'photos') ? 'miss' : ''}">📷 写真 ${L.photos || (x && x.skip === 'photos' ? 'ほかで撮影' : 0)}</span><span class="lk ${L.slips ? 'on' : ''}">🧾 処分伝票 ${L.slips}</span><span class="lk ${L.yudo ? 'on' : ''}">🦺 誘導員 ${L.yudo}</span></div>`;
 }
 function cardHtml(x) {
   const st = statusOf(x), l = linkOf(x);
   return `<button type="button" class="sj${st.k === 'done' ? ' done' : ''}" data-id="${esc(x.id)}"><div class="top"><div class="nm"><span class="no">第${esc(x.no)}回</span>${esc(x.park)}</div><span class="pill s-${st.k}">${st.t}</span></div>
-    <div class="sub">${x.date ? '指示 ' + esc(md(x.date)) + '　' : ''}${esc(x.item || '')}${x.target ? '｜' + esc(x.target) : ''}</div>${linksHtml(l, st)}
+    <div class="sub">${x.date ? '指示 ' + esc(md(x.date)) + '　' : ''}${esc(x.item || '')}${x.target ? '｜' + esc(x.target) : ''}</div>${linksHtml(l, st, x)}${gapsOf(x).map(g => `<div class="gap">⚠ ${esc(g)}</div>`).join('')}
     ${st.k === 'bad' && x.memo ? `<div class="sub" style="color:var(--bad);font-weight:700;margin-top:5px">直すところ：${esc(x.memo)}</div>` : ''}</button>`;
 }
 $('cSel').onchange = () => { CONTRACT = $('cSel').value; lsSet(LS.contract, CONTRACT); render(); };
-$('fySel').onchange = () => { FY = +$('fySel').value; lsSet(LS.fy, FY); render(); };
+$('fySel').onchange = () => { FY = +$('fySel').value; lsSet(LS.fy, FY); NP = null; render(); loadNp(); };
 $('fChips').onclick = e => { const c = e.target.closest('[data-f]'); if (!c) return; FILTER = c.dataset.f; lsSet(LS.filter, FILTER); render(); };
 $('sjList').onclick = e => {
   const o = e.target.closest('[data-orphan]'); if (o) { const l = Object.values(LINKS).find(x => ckey(x.contract) === ckey(CONTRACT) && +x.fy === +FY && String(x.no) === o.dataset.orphan); return openForm({ contract: CONTRACT, no: o.dataset.orphan, park: l ? l.parks[0] || '' : '', fy: FY }, null); }
@@ -318,7 +412,9 @@ window.addEventListener('popstate', () => { if (CUR) { CUR = null; render(); } e
 /* ============ 詳細 ============ */
 function renderDetail() {
   $('listView').hidden = true; $('detailView').hidden = false;
-  const x = CUR, st = statusOf(x), l = linkOf(x) || { reports: [], photos: 0, slips: 0, yudo: 0 };
+  const x = CUR, st = statusOf(x), l = linkOf(x) || { reports: [], photos: 0, slips: 0, yudo: 0 }, n = npOf(x), gaps = gapsOf(x);
+  const HOW = { tie: '手で入れた', auto: '公園名と日付から', no: '' }, off = (key, how) => how === 'auto' || how === 'tie' ? `<button type="button" class="btn sm" data-tie="${esc(key)}" data-to="${how === 'tie' ? '' : '-'}">外す</button>` : '';
+  const sug = LOOSE.filter(r => !r.off && (r.cands || []).includes(x.id)), sugN = NP && NP.fy === +x.fy ? NP.amb.filter(r => r.cands.includes(x.id)) : [];
   const mine = x.by === me(), boss = isAdmin();
   const row = (t, s, n, href) => `<div class="lrow"><div class="l"><div class="t">${t}</div>${s ? `<div class="s">${s}</div>` : ''}</div><div style="display:flex;gap:8px;align-items:center"><span class="n">${n}</span>${href ? `<a class="btn sm" href="${href}">開く</a>` : ''}</div></div>`;
   let acts = '';
@@ -341,17 +437,26 @@ function renderDetail() {
       ${x.state ? `<dt>状態</dt><dd>${esc(x.state)}（${esc(x.stateBy || '')}　${esc(String(x.stateAt || '').slice(5, 16))}）</dd>` : ''}
     </dl>
     ${x.state === '直してほしい' && x.memo ? `<div class="memo-box"><b>直すところ</b>\n${esc(x.memo)}</div>` : ''}
+    ${gaps.map(g => `<div class="gap">⚠ ${esc(g)}</div>`).join('')}
     <div class="acts" id="stActs">${acts}</div>
-    <div class="acts">${x.pdfId ? '<button class="btn sm" id="pdfBtn">📄 指示書を見る</button>' : ''}<button class="btn sm" id="editBtn">✎ 内容を直す</button>${(boss || (mine && x.state !== '提出済')) ? '<button class="btn sm danger" id="delBtn">消す</button>' : ''}</div>
+    <div class="acts">${x.pdfId ? '<button class="btn sm" id="pdfBtn">📄 指示書を見る</button>' : ''}<button class="btn sm" id="swapBtn">🔁 新しい指示書に差し替える</button><button class="btn sm" id="editBtn">✎ 内容を直す</button>${(boss || (mine && x.state !== '提出済')) ? '<button class="btn sm danger" id="delBtn">消す</button>' : ''}</div>
+    ${(x.prev || []).length ? foldHtml('prev', `差し替える前の指示書（${x.prev.length}）`, x.prev.map((v, i) => `<div class="day"><div class="l"><div class="t">${esc(v.name || '指示書')}</div><div class="s">${esc(v.at)} に差し替え</div></div><button type="button" class="btn sm" data-prev="${i}">見る</button></div>`).join('')) : ''}
   </div>
-  <div class="sec"><span>この指示の記録（委託と指示番号が同じもの）</span></div>
+  ${sug.length + sugN.length ? `<div class="card"><b style="font-size:14.5px">この公園の記録で、まだ決まっていないもの</b>${sugN.map(r => dayHtml(r, `<button type="button" class="btn sm" data-tie="${esc(r.key)}" data-to="${esc(x.id)}">ここに入れる</button>`)).join('')}${sug.map(r => `<div class="day"><div class="l"><div class="t">${esc(looseT(r))}</div><div class="s">${r.date ? esc(md(r.date)) : '実施日なし'}</div></div><button type="button" class="btn sm" data-tie="${esc(r.key)}" data-to="${esc(x.id)}">ここに入れる</button></div>`).join('')}</div>` : ''}
+  <div class="sec"><span>この指示の記録</span></div>
   <div class="card">
-    ${row('📄 報告書（公園報告）', l.reports.length ? l.reports.map(r => esc((r.park || '') + (r.date ? '　' + md(r.date) : '') + (r.by ? '　' + r.by : ''))).join('<br>') : '<span style="color:var(--bad)">まだありません</span>', l.reports.length + '件', 'park_app.html')}
-    ${row('📷 写真（工事写真）', l.photos ? '' : '<span style="color:var(--bad)">まだありません</span>', l.photos + '枚', 'shashin.html')}
+    ${row('👷 日報', n ? esc(md(n.first)) + (n.last !== n.first ? '〜' + esc(md(n.last)) : '') : esc(NPST || 'まだありません'), n ? n.days.length + '日・' + n.n + '人工' : '0日', '')}
+    ${n ? foldHtml('days', '日ごとの内訳', n.days.map(d => dayHtml(d, off(d.key, d.how))).join('')) : ''}
+    ${row('📄 報告書（公園報告）', l.reports.length ? l.reports.map(r => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="flex:1;min-width:0">${esc((r.park || '') + (r.date ? '　' + md(r.date) : '') + (r.by ? '　' + r.by : '') + (HOW[r.how] ? '（' + HOW[r.how] + '）' : ''))}</span>${off('report|' + r.id, r.how)}</div>`).join('') : '<span style="color:var(--bad)">まだありません</span>', l.reports.length + '件', 'park_app.html')}
+    ${row('📷 写真（工事写真）', (l.kais || []).filter(k => k.how !== 'no' && k.n).map(k => `<div style="display:flex;gap:8px;align-items:center;margin-top:3px"><span style="flex:1;min-width:0">${esc(k.name + '　' + k.n + '枚（' + HOW[k.how] + '）')}</span>${off('kai|' + k.id, k.how)}</div>`).join('') + (l.photos ? '' : x.skip === 'photos' ? 'ほかで撮影 <button type="button" class="btn sm" data-skip="">やめる</button>' : '<span style="color:var(--bad)">まだありません</span> <button type="button" class="btn sm" data-skip="photos">ほかで撮った</button>'), l.photos + '枚', 'shashin.html')}
     ${row('🧾 処分伝票（残材処分）', l.slips ? '' : '処分がなければ空のままでかまいません', l.slips + '件', 'zaizai.html')}
     ${row('🦺 交通誘導員', l.yudo ? '' : '使っていなければ空のままでかまいません', l.yudo + '枚', 'zaizai.html')}
   </div>
-  <p class="hint">記録が出てこないときは、それぞれのアプリで<b>委託名</b>と<b>指示番号（${esc(x.no)}）</b>が入っているか確かめてください。</p>`;
+  <p class="hint">記録が出てこないときは、それぞれのアプリの「指示を選ぶ」で<b>第${esc(x.no)}回</b>を選んでください。日報は、現場名が公園名と同じか確かめてください。</p>`;
+  bindFolds($('detailBody'));
+  $('detailBody').querySelectorAll('[data-prev]').forEach(b => b.onclick = () => openPdf(x, b.dataset.prev));
+  $('detailBody').querySelectorAll('[data-skip]').forEach(b => b.onclick = () => setSkip(x, b.dataset.skip));
+  $('swapBtn').onclick = () => { if (!me()) return chooseName(() => $('swapIn').click()); $('swapIn').click(); };
   $('stActs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) setState(x, b.dataset.st); };
   if ($('pdfBtn')) $('pdfBtn').onclick = () => openPdf(x);
   $('editBtn').onclick = () => openForm(Object.assign({}, x), null);
@@ -381,10 +486,18 @@ async function delItem(x) {
     CUR = null; history.back(); toast('消しました', true); await load(true);
   } catch (e) { toast('消せませんでした：' + (e.message || NET_ERR)); }
 }
-async function openPdf(x) {
+async function setSkip(x, v) {
+  if (!me()) return chooseName(() => setSkip(x, v));
+  try {
+    const r = await postJSON({ app: 'shiji', mode: 'skip', id: x.id, skip: v, by: me() }); if (!r.ok) throw new Error(r.error || '');
+    pushUndo(v ? '写真は「ほかで撮った」' : '「ほかで撮った」をやめた', async () => { const u = await postJSON({ app: 'shiji', mode: 'skip', id: x.id, skip: r.prev, by: me() }); if (!u.ok) throw new Error(u.error || ''); });
+    toast(v ? '写真の抜けを知らせないようにしました' : '戻しました', true); await load(true);
+  } catch (e) { toast('できませんでした：' + (e.message || NET_ERR)); }
+}
+async function openPdf(x, prev) {
   const w = window.open('', '_blank'); if (w) w.document.write('<p style="font-family:sans-serif;padding:20px">指示書を開いています…</p>');
   try {
-    const r = await getJSON(GAS_URL + '?app=shiji&action=pdf&id=' + encodeURIComponent(x.id), 40000);
+    const r = await getJSON(GAS_URL + '?app=shiji&action=pdf&id=' + encodeURIComponent(x.id) + (prev == null ? '' : '&prev=' + prev), 40000);
     if (!r.ok) throw new Error(r.error || '');
     const bin = atob(r.data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const url = URL.createObjectURL(new Blob([u8], { type: r.mime || 'application/pdf' }));
@@ -439,11 +552,12 @@ function matchContract(name) {   // 指示書に書かれた委託名を、登�
 let QUEUE = [];
 $('addBtn').onclick = () => { if (!me()) return chooseName(() => $('fileIn').click()); $('fileIn').click(); };
 $('fileIn').onchange = () => { const fs = [...$('fileIn').files]; $('fileIn').value = ''; if (!fs.length) return; QUEUE = fs; nextFile(); };
-async function nextFile() {
+$('swapIn').onchange = () => { const f = $('swapIn').files[0]; $('swapIn').value = ''; if (!f || !CUR) return; QUEUE = [f]; nextFile(Object.assign({}, CUR)); };
+async function nextFile(swap) {   // swap＝差し替えるもとの指示
   const file = QUEUE.shift(); if (!file) return;
   const left = QUEUE.length;
   openModal(`<h3>指示書を読んでいます…</h3><p class="hint"><span class="spin"></span> ${esc(file.name)}${left ? `（あと ${left} 枚）` : ''}</p><div class="row2" style="margin-top:14px"><button class="btn" data-act="stop">やめる</button></div>`, e => { if (e.target.closest('[data-act=stop]')) { QUEUE = []; closeModal(); } });
-  const v = { contract: CONTRACT, fy: FY }, ctx = { file, thumb: '', how: '', mime: file.type || 'application/pdf' };
+  const v = swap ? Object.assign({}, swap) : { contract: CONTRACT, fy: FY }, ctx = { file, thumb: '', how: '', mime: file.type || 'application/pdf' };
   try {
     const isPdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
     ctx.b64 = await fileB64(file); ctx.mime = isPdf ? 'application/pdf' : (file.type || 'image/jpeg');
@@ -457,40 +571,44 @@ async function nextFile() {
       else ctx.how = 'ng';
     }
     if (!isPdf) { ctx.b64 = (await shrinkImage(file, 2200)).split(',')[1]; ctx.mime = 'image/jpeg'; }
-    Object.assign(v, got);
+    Object.keys(got).forEach(k => { if (got[k]) v[k] = got[k]; });   // 読めなかった欄は、もとの内容のまま
     v.contract = matchContract(got.contract) || CONTRACT || got.contract || '';
     v.readContract = got.contract || '';
   } catch (e) { ctx.how = 'ng'; ctx.err = e.message; }
   if (!document.querySelector('#modalBg.show')) return;   // やめた
+  if (swap) ctx.swap = swap;
   openForm(v, ctx);
 }
 /* 確認・直すフォーム（新しい指示書の登録にも、内容を直すのにも使う） */
 function openForm(v, ctx) {
-  const isNew = !v.id, left = QUEUE.length;
-  const F = (k, label, type, extra) => `<div><label class="lbl" for="f_${k}">${label}</label><input type="${type || 'text'}" id="f_${k}" value="${esc(type === 'date' ? (ymdOf(v[k]) || v[k] || '') : (v[k] || ''))}" ${extra || ''}></div>`;
+  const isNew = !v.id, left = QUEUE.length, sw = ctx && ctx.swap;
+  const was = k => sw && String(sw[k] || '') !== String(v[k] || '') ? `<div class="was">前：${esc(sw[k] || '（空）')}</div>` : '';
+  const F = (k, label, type, extra) => `<div><label class="lbl" for="f_${k}">${label}</label><input type="${type || 'text'}" id="f_${k}" value="${esc(type === 'date' ? (ymdOf(v[k]) || v[k] || '') : (v[k] || ''))}" ${extra || ''}>${was(k)}</div>`;
   const note = !ctx ? '' : ctx.how === 'text' ? `<div class="note ok">指示書の文字から読み取りました。違うところは直してください。</div>`
     : ctx.how === 'ai' ? `<div class="note ai">文字の入っていない指示書だったので、AIで読み取りました。<b>特に回・公園名・日付</b>を見比べてください。</div>`
     : `<div class="note ng">指示書を読み取れませんでした${ctx.err ? '（' + esc(ctx.err) + '）' : ''}。手で入れてください。</div>`;
   const diff = v.readContract && ckey(v.readContract) !== ckey(v.contract) ? `<p class="hint">指示書の委託名：${esc(v.readContract)}</p>` : '';
-  openModal(`<h3>${isNew ? '指示書の内容を確かめて登録' : '指示の内容を直す'}${left ? `<span class="hint" style="font-weight:400">（あと ${left} 枚）</span>` : ''}</h3>
+  openModal(`<h3>${sw ? '新しい指示書に差し替える' : isNew ? '指示書の内容を確かめて登録' : '指示の内容を直す'}${left ? `<span class="hint" style="font-weight:400">（あと ${left} 枚）</span>` : ''}</h3>
     ${note}${ctx && ctx.thumb ? `<img class="thumb" src="${ctx.thumb}" alt="指示書の1ページ目">` : ''}
     <label class="lbl" for="f_contract">委託</label><input type="text" id="f_contract" list="cList" value="${esc(v.contract || '')}"><datalist id="cList">${allContracts().map(c => `<option value="${esc(c)}">`).join('')}</datalist>${diff}
     <div class="grid2">${F('no', '回（第○回の数字）', 'text', 'inputmode="numeric"')}${F('date', '指示年月日', 'date')}</div>
     <div class="grid2">${F('park', '公園名')}${F('code', '公園番号', 'text', 'inputmode="numeric"')}</div>
+    <div id="pkHint"></div>
     ${F('addr', '住所')}
     ${F('item', '指示事項（作業の内容）')}
-    <div><label class="lbl" for="f_target">作業対象箇所・メモ</label><textarea id="f_target">${esc(v.target || '')}</textarea></div>
+    <div><label class="lbl" for="f_target">作業対象箇所・メモ</label><textarea id="f_target">${esc(v.target || '')}</textarea>${was('target')}</div>
     ${F('boss', '監督員')}
     <div id="fMsg"></div>
     <div class="row2" style="margin-top:14px">
       <button class="btn" data-act="cancel">${left ? 'この1枚を飛ばす' : 'やめる'}</button>
-      <button class="btn primary" data-act="save">${isNew ? 'この内容で登録する' : '直す'}</button>
+      <button class="btn primary" data-act="save">${sw ? 'この指示書に差し替える' : isNew ? 'この内容で登録する' : '直す'}</button>
     </div>`, async e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.act === 'cancel') { closeModal(); if (QUEUE.length) nextFile(); return; }
+      if (b.dataset.pk) { $('f_park').value = b.dataset.pk; return pkHint(); }
+      if (b.dataset.act === 'toswap') { const o = ITEMS.find(i => i.id === b.dataset.id); if (o) { ctx.swap = o; openForm(Object.assign({}, v, formVals(v), { id: o.id }), ctx); } return; }
       if (b.dataset.act !== 'save') return;
-      const val = k => ($('f_' + k).value || '').trim();
-      const item = { id: v.id || '', contract: val('contract'), no: noOf(val('no')), park: val('park'), code: val('code'), addr: val('addr'), date: val('date'), item: val('item'), target: val('target'), boss: val('boss'), fy: v.fy };
+      const item = formVals(v);
       const miss = [!item.contract && '委託', !item.no && '回', !item.park && '公園名'].filter(Boolean);
       if (miss.length) { $('fMsg').innerHTML = `<div class="note ng">${miss.join('・')}を入れてください。</div>`; return; }
       b.disabled = true; b.textContent = '送っています…';
@@ -498,25 +616,37 @@ function openForm(v, ctx) {
         const body = { app: 'shiji', mode: 'save', item, by: me() };
         if (ctx && ctx.b64) { body.pdf = ctx.b64; body.mime = ctx.mime; body.pdfName = ctx.file.name; }
         const r = await postJSON(body);
-        if (!r.ok) throw new Error(r.error || '');
+        if (!r.ok) { const er = new Error(r.error || ''); er.dup = r.dupId; throw er; }
         if (isNew) {
-          pushUndo(`第${item.no}回 ${item.park} を登録`, async () => { const u = await postJSON({ app: 'shiji', mode: 'state', id: r.id, state: '削除', by: me() }); if (!u.ok) throw new Error(u.error || ''); });
+          pushUndo(`第${item.no}回 ${item.park} を登録`, async () => { const u = await postJSON({ app: 'shiji', mode: 'state', id: r.id, state: '削除', dropSite: r.site && r.site.created ? r.site.id : '', by: me() }); if (!u.ok) throw new Error(u.error || ''); });
           if (item.contract !== CONTRACT) { CONTRACT = item.contract; lsSet(LS.contract, CONTRACT); }
           if (r.item && +r.item.fy !== +FY) { FY = +r.item.fy; lsSet(LS.fy, FY); }
         } else {
-          const old = Object.assign({}, v);
-          pushUndo(`第${old.no}回 ${old.park} の直し`, async () => { const u = await postJSON({ app: 'shiji', mode: 'save', item: { id: old.id, contract: old.contract, no: old.no, park: old.park, code: old.code, addr: old.addr, date: old.date, item: old.item, target: old.target, boss: old.boss }, by: me() }); if (!u.ok) throw new Error(u.error || ''); });
+          const old = Object.assign({}, sw || v);
+          pushUndo(`第${old.no}回 ${old.park} の${sw ? '差し替え' : '直し'}`, async () => { const u = await postJSON({ app: 'shiji', mode: 'save', noSite: true, pdfBack: !!(sw && ctx.b64), item: { id: old.id, contract: old.contract, no: old.no, park: old.park, code: old.code, addr: old.addr, date: old.date, item: old.item, target: old.target, boss: old.boss }, by: me() }); if (!u.ok) throw new Error(u.error || ''); });
         }
-        closeModal(); toast(isNew ? `第${item.no}回 ${item.park} を登録しました` : '直しました', true);
+        closeModal(); toast(sw ? '新しい指示書に差し替えました' : isNew ? `第${item.no}回 ${item.park} を登録しました${siteNote(r.site, item)}` : '直しました' + siteNote(r.site, item), true);
         await load(true);
         if (QUEUE.length) nextFile();
-      } catch (err) { b.disabled = false; b.textContent = isNew ? 'この内容で登録する' : '直す'; $('fMsg').innerHTML = `<div class="note ng">${esc(err.message || NET_ERR)}</div>`; }
+      } catch (err) { b.disabled = false; b.textContent = sw ? 'この指示書に差し替える' : isNew ? 'この内容で登録する' : '直す'; $('fMsg').innerHTML = `<div class="note ng">${esc(err.message || NET_ERR)}${err.dup && isNew && ctx && ctx.b64 ? '<br><button type="button" class="btn sm" style="margin-top:8px" data-act="toswap" data-id="' + esc(err.dup) + '">🔁 前の指示書と差し替える</button>' : ''}</div>`; }
     });
+  pkHint(); $('f_park').oninput = pkHint;
 }
+const formVals = v => { const val = k => ($('f_' + k).value || '').trim(); return { id: v.id || '', contract: val('contract'), no: noOf(val('no')), park: val('park'), code: val('code'), addr: val('addr'), date: val('date'), item: val('item'), target: val('target'), boss: val('boss'), fy: v.fy }; };
+/* 公園名が、日報などで使う現場の一覧にあるか。似た名前があれば合わせられるようにする（名前がちがうと日報がつながらない） */
+const pkey = s => ckey(String(s || '').normalize('NFKC').replace(/第([一二三四五六七八九])/g, (m, c) => '第' + ('一二三四五六七八九'.indexOf(c) + 1)).replace(/[ケが](?=丘|谷|崎|原|台)/g, 'ヶ'));
+function pkHint() {
+  const el = $('pkHint'); if (!el || !SITES.length) return; const k = pkey($('f_park').value); if (!k) { el.innerHTML = ''; return; }
+  const names = s => [s.name].concat(String(s.aliases || '').split(/[｜|、,，]/)).map(pkey).filter(Boolean), hit = SITES.find(s => names(s).includes(k));
+  if (hit) { el.innerHTML = hit.state === '終了' ? `<div class="note ai">「${esc(hit.name)}」は現場の一覧で「終了」になっているので、日報で選べません。現場ノートで「稼働中」に戻してください。</div>` : ''; return; }
+  const near = SITES.filter(s => names(s).some(n => n.length >= 3 && (n.includes(k) || k.includes(n)))).slice(0, 3);
+  el.innerHTML = `<div class="note ai">現場の一覧にない公園名です。登録すると、日報などでも選べるように足します。${near.length ? '<div class="cand">' + near.map(s => `<button type="button" class="btn sm" data-pk="${esc(s.name)}">「${esc(s.name)}」に合わせる</button>`).join('') + '</div>' : ''}</div>`;
+}
+const siteNote = (s, item) => !s || !s.ok ? '' : s.created ? '（現場の一覧にも足しました）' : s.contract && ckey(s.contract) !== ckey(item.contract) ? '（日報の一覧では「' + s.contract + '」に入っています）' : '';
 
 /* ============ はじめ ============ */
 showMe(); refreshUndo();
-const c0 = lsGet(LS.cache, null); if (c0) { ({ ITEMS, LINKS, CONTRACTS } = c0); ADMINS = c0.ADMINS || ADMINS; if (!CONTRACT) CONTRACT = bestContract(); render(); }
+const c0 = lsGet(LS.cache, null); if (c0) { useCache(c0); NP = lsGet(LS.np + FY, null); if (!CONTRACT) CONTRACT = bestContract(); render(); }
 load(!!c0); fetchStaff();
 </script>
 </body>

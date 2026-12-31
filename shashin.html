@@ -12,6 +12,7 @@
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="lib/shiji_pick.js?v=1" defer></script>
 <style>
 :root{
   --main:#2f6b3f; --main-d:#22502e; --bg:#f2f3f1; --card:#fff; --text:#1d1f1c; --sub:#6b6f69;
@@ -5263,12 +5264,29 @@ function miniMap(c,siteId,w,k){ const P=items.filter(i=>String(i.siteId)===Strin
   const xs=P.map(i=>+i.px), ys=P.map(i=>+i.py), x0=Math.min(...xs), y0=Math.min(...ys), kk=Math.min((W-16)/Math.max(1,Math.max(...xs)-x0),(H-16)/Math.max(1,Math.max(...ys)-y0),1), ox=(W-(Math.max(...xs)-x0)*kk)/2, oy=(H-(Math.max(...ys)-y0)*kk)/2, r=P.length>30?2.2:3.6;
   P.forEach(i=>{ const on=w.its.includes(i), dn=k?kaiList(i.doneKai).includes(k):i.done, sh=Object.keys(shotLog[shotKey(i.id,k||'')]||{}).length; g.beginPath(); g.arc(ox+(+i.px-x0)*kk,oy+(+i.py-y0)*kk,on?r:r*.7,0,7); g.fillStyle=!on?'#a9b0a4':dn||sh>=STAGES.length?'#1f6d42':sh?'#f0b429':'#fff'; g.fill(); if(on){ g.lineWidth=.8; g.strokeStyle='#3f6b48'; g.stroke(); } }); }
 function itakuAdd(site){
-  wSheet(`<h2>新しい作業</h2><div class="field"><label>指示の番号（ないときは空のまま → 今日の日付になります）</label><input id="waNo" inputmode="numeric" autocomplete="off" placeholder="例）12"></div>
+  wSheet(`<h2>新しい作業</h2><div id="waSj"></div><div class="field"><label id="waLb">指示の番号（ないときは空のまま → 今日の日付になります）</label><input id="waNo" inputmode="numeric" autocomplete="off" placeholder="例）12"></div>
     <button class="wGo mid" id="waGo">この指示を足す</button>${wOpt('job','別見積の工事','工事名・工期・図面を、年間の委託と分けます','job')}<button class="wCancel" data-x>やめる</button>`,box=>{
+    waShiji(site);
     $('#waGo').onclick=()=>{ const t=$('#waNo').value.trim().replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)), no=/^(指示)?\s*[0-9][0-9\-]*$/.test(t)?t.replace(/^指示\s*/,''):'', name=no?'指示'+no:(t||isoDay()+'〜');
       const dup=itKais().find(k=>k.name===name); wClose(); if(dup){ WK.dir=dup.id; toast(`「${name}」はもうあるので、それにしました`,2500); } else { const k=addKai({scope:'C|'+WK.con,fy:WK.fy,name,order:no,sites:site?String(site.id):''}); WK.dir=k.id; WK.add=true; snack(`「${name}」を足しました`,()=>{ putKai({...k,state:'削除'}); WK.dir=''; drawItaku(); }); } drawItaku(); };
     box.querySelector('[data-o=job]').onclick=()=>{ const L=itSites().sort((a,b)=>COLL.compare(a.name,b.name)); if(site) return jobSheet(site); wSheet(`<h2>どこの工事ですか</h2><div class="field"><select id="waS">${L.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></div><button class="wGo mid" id="waN">次へ</button><button class="wCancel" data-x>やめる</button>`,()=>{ $('#waN').onclick=()=>jobSheet(siteOf($('#waS').value)); }); };
   });
+}
+
+/* 案件（指示書）に登録されている指示を、押すだけで足せるように出す（まだ足していない・提出していないものだけ） */
+function waShiji(site){
+  const SP=window.ShijiPick; if(!SP) return;
+  const used=()=>itKais().map(k=>SP.noOf(k.order||(/^指示/.test(k.name)?k.name:''))).filter(Boolean);
+  const siteFor=x=>itSites().find(s=>SP.samePark(x,s.name));
+  const draw=()=>{ const el=$('#waSj'); if(!el) return; const u=used(), all=SP.list({contract:WK.con,fy:WK.fy}).filter(x=>!u.includes(String(x.no))), here=site?all.filter(x=>SP.samePark(x,site.name)):[], L=here.concat(all.filter(x=>!here.includes(x)));
+    if(!L.length) return; const top=here.length?here.length:Math.min(L.length,6), more=L.length-top;
+    el.innerHTML=`<div class="wNote" style="margin:0 0 6px">${here.length?'この現場の指示':'届いている指示'}から選ぶ</div>`+L.map((x,i)=>`<button class="wOpt" data-sj="${esc(x.id)}" ${i>=top?'data-hd style="display:none"':''}><b>${esc(SP.label(x))}</b><small>${esc(SP.sub(x))}</small></button>`).join('')+(more>0?`<button class="wCancel" id="waMore">ほかの指示も出す（${more}）</button>`:'');
+    $('#waLb').textContent='一覧にないときは、指示の番号を入れる（空のまま → 今日の日付になります）';
+    if($('#waMore')) $('#waMore').onclick=()=>{ el.querySelectorAll('[data-hd]').forEach(b=>b.style.display=''); $('#waMore').remove(); };
+    el.querySelectorAll('[data-sj]').forEach(b=>b.onclick=()=>{ const x=L.find(i=>String(i.id)===b.dataset.sj), s=siteFor(x)||(site&&SP.samePark(x,site.name)?site:null), name='指示'+x.no; wClose();
+      const k=addKai({scope:'C|'+WK.con,fy:WK.fy,name,order:String(x.no),sites:s?String(s.id):''}); WK.dir=k.id; WK.add=!s; snack(`「${name}　${x.site||x.park}」を足しました`,()=>{ putKai({...k,state:'削除'}); WK.dir=''; drawItaku(); }); drawItaku(); });
+  };
+  draw(); if(!DEMO) SP.load().then(draw);
 }
 
 /* 物件：年間管理の回と、別見積の工事 */

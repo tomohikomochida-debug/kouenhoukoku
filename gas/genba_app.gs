@@ -69,7 +69,8 @@ var SHEETS = {
   siteNot:   { name: '別の現場', head: ['key', 'by', 'at'] },   // 名前は似ているが別の現場、と決めた組（key＝2つの名前を | でつないだもの）。「同じ現場をまとめる」の候補に出さない
   zaizaiOrders: { name: '残材処分の指示番号', head: ['key', 'site', 'order', 'contract', 'by', 'at'] },   // 残材処分の記録（一台＝key）の公共の現場ごとの指示番号。記録そのものは残材処分のGAS
   yudo:      { name: '交通誘導員', head: ['id', 'date', 'company', 'kind', 'count', 'start', 'end', 'contract', 'routes', 'place', 'ticketSite', 'names', 'memo', 'fileId', 'mime', 'state', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 警備会社の伝票1枚＝1行。kind：A（有資格者）／B。routes：[{site,order}]（路線名・指示番号、JSON）。伝票の画像は「社内アプリ ＞ 交通誘導員の伝票」
-  shiji:     { name: '指示書', head: ['id', 'contract', 'fy', 'no', 'park', 'code', 'addr', 'date', 'item', 'target', 'boss', 'pdfId', 'pdfName', 'state', 'stateBy', 'stateAt', 'memo', 'by', 'at', 'updatedBy', 'updatedAt'] },   // 施工指示書1枚＝1行（案件アプリ）。no＝指示の回（数字）。state：''（作業中）／確認待ち／直してほしい／提出済／削除。PDFは「社内アプリ ＞ 指示書」
+  shiji:     { name: '指示書', head: ['id', 'contract', 'fy', 'no', 'park', 'code', 'addr', 'date', 'item', 'target', 'boss', 'pdfId', 'pdfName', 'state', 'stateBy', 'stateAt', 'memo', 'by', 'at', 'updatedBy', 'updatedAt', 'pdfPrev', 'skip'] },   // 施工指示書1枚＝1行（案件アプリ）。no＝指示の回（数字）。state：''（作業中）／確認待ち／直してほしい／提出済／削除。PDFは「社内アプリ ＞ 指示書」　pdfPrev：差し替える前の指示書（新しい順・JSON）。skip：ここでは数えないもの（photos＝写真はほかで撮った）
+  shijiTies: { name: '指示との結びつけ', head: ['key', 'shijiId', 'by', 'at'] },   // 手で決めた分だけ（番号や公園名・日付から分かるものは書かない）。key：report|記録ID／kai|回ID／nippou|日付|現場。shijiId が - なら「どの指示でもない」
   shashinPhotos: { name: '工事写真',     head: ['photoId', 'siteId', 'site', 'contract', 'itemId', 'stage', 'koshu', 'sokuten', 'jushu', 'kikaku', 'biko', 'takenAt', 'by', 'lat', 'lng', 'acc', 'heading', 'fileName', 'fileId', 'url', 'at', 'excluded', 'state', 'replaces', 'rawFileId', 'kanshu', 'msId', 'msRawId', 'msGone', 'kai'] },   // 写真1枚1行。写真は「社内アプリ ＞ 工事写真 ＞ 委託名 ＞ 現場名」
   quizProg:  { name: '知識クイズの進み具合', head: ['key', 'staffId', 'name', 'hen', 'lv', 'summary', 'state', 'updatedAt'] },   // 1人×1編で1行。summary＝親方が見る集計、state＝本人の記録（別の端末で続きをするため）
   ninkuKinds: { name: '人工の分け方', head: ['rid', 'kind', 'job', 'by', 'at'] },   // 日報の集計で、定期・単発を手で直した分だけ（日報1件＝1行。ほかは作業の言葉から自動）
@@ -643,6 +644,8 @@ function doPost(e) {
       case 'shiji:read':       return out_(shijiRead_(b.data, b.mime));
       case 'shiji:save':       return withLock_(function () { return shijiSave_(b); });
       case 'shiji:state':      return withLock_(function () { return shijiState_(b); });
+      case 'shiji:tie':        return withLock_(function () { return shijiTie_(b); });
+      case 'shiji:skip':       return withLock_(function () { return shijiSkip_(b); });
       case 'yudo:read':        return out_(readYudo_(b.data, b.mime));
       case 'yudo:save':        return withLock_(function () { return saveYudo_(b); });
       case 'yudo:state':       return withLock_(function () { return upsert_('yudo', 'id', 'Y', { id: b.id, state: b.state === '削除' ? '削除' : '' }, b.by); });   // 消す・元に戻す
@@ -1590,7 +1593,7 @@ function addSitesFromNippou_(list, by) {
     var id = pre + '-' + ('00' + (max + 1)).slice(-3);
     var row = t.head.map(function () { return ''; });
     row[col.id] = id; row[col.kind] = kind; if (col.contract != null) row[col.contract] = contract; row[col.name] = cell_(name); row[col.state] = '仮登録';
-    if (col.note != null) row[col.note] = '日報から追加：' + (by || '') + '（' + now_().slice(0, 10) + '）';
+    if (col.note != null) row[col.note] = (x.from || '日報') + 'から追加：' + (by || '') + '（' + now_().slice(0, 10) + '）';
     if (col.updatedBy != null) row[col.updatedBy] = by || ''; if (col.updatedAt != null) row[col.updatedAt] = now_();
     t.sh.appendRow(row); vals.push(row); byKey[nameKey_(name)] = vals.length - 1;
     out.push({ ok: true, created: true, id: id, name: name, kind: kind, contract: contract, state: '仮登録' });
@@ -5337,12 +5340,15 @@ function siteNot_(b) {   // 名前は似ているが別の現場。names のす�
  *  案件（指示書）：公共の委託で届いた施工指示書を1枚＝1行で登録し、
  *  その指示の「報告書（公園報告）・写真（工事写真）・処分伝票（残材処分）・交通誘導員」を
  *  委託名＋指示番号で自動で集めて、未提出が分かるようにする。
- *  指示の情報はここだけが持ち、ほかのアプリはここから読むだけ（一元管理）。
+ *  番号がない記録も、委託・公園・日付から指示が1つに決まれば自動でつなぐ。決まらないものは画面で人が選ぶ（shijiTies）。
+ *  日報も同じ決め方で集めて、作業日・人工と、報告書・写真の抜けを出す。
+ *  指示の情報はここだけが持ち、ほかのアプリはここから読むだけ（一元管理。lib/shiji_pick.js の「指示を選ぶ」）。
  *  指示書のPDFは「社内アプリ ＞ 指示書 ＞ 年度 ＞ 委託名」
  * ================================================================ */
 var SHIJI_STATES = ['', '確認待ち', '直してほしい', '提出済'];   // ''＝作業中（自動で「そろった」かを出す）
-function shijiNo_(s) {   // 「第29回」「指示29」「29回」→ 29（数字だけ）
-  var m = String(s == null ? '' : s).normalize('NFKC').replace(/^'/, '').match(/(\d+)/);
+function shijiNo_(s) {   // 「第29回」「指示29」「令和8年度第29回」→ 29。「5082000633-3」（契約番号-回）→ 3
+  var t = String(s == null ? '' : s).normalize('NFKC').replace(/^'/, '');
+  var m = t.match(/(\d+)\s*回/) || t.match(/\d{6,}\s*[-‐–—_\/]\s*(\d{1,4})(?!\d)/) || t.match(/指示\D{0,4}(\d+)/) || t.match(/(\d+)/);
   return m ? String(Number(m[1])) : '';
 }
 function shijiKey_(contract) { return nameKey_(String(contract || '').normalize('NFKC').replace(/[()（）]/g, '')); }
@@ -5370,44 +5376,147 @@ function shijiFolder_(fy, contract) {
 function shijiOut_(r) {
   return { id: r.id, contract: r.contract, fy: r.fy === '' ? '' : Number(r.fy), no: shijiNo_(r.no), park: r.park, code: String(r.code || '').replace(/^'/, ''), addr: r.addr,
     date: String(r.date || '').replace(/^'/, ''), item: r.item, target: r.target, boss: r.boss, pdfId: r.pdfId, pdfName: r.pdfName,
-    state: r.state || '', stateBy: r.stateBy || '', stateAt: r.stateAt || '', memo: r.memo || '', by: r.by || '', at: r.at || '', updatedBy: r.updatedBy || '', updatedAt: r.updatedAt || '' };
+    state: r.state || '', stateBy: r.stateBy || '', stateAt: r.stateAt || '', memo: r.memo || '', by: r.by || '', at: r.at || '', updatedBy: r.updatedBy || '', updatedAt: r.updatedAt || '',
+    skip: r.skip || '', prev: shijiPrev_(r).map(function (x) { return { name: x.name, at: x.at }; }) };
 }
-/* 委託名＋年度＋指示番号ごとに、ほかのアプリの記録を集める */
-function shijiLinks_() {
-  var L = {}, contracts = {};
-  var put = function (contract, fy, no, kind, val) {
-    no = shijiNo_(no); var ck = shijiKey_(contract); if (!no || !ck || fy === '') return;
-    if (!contracts[ck]) contracts[ck] = String(contract);
-    var k = ck + '|' + fy + '|' + no;
-    var o = L[k] || (L[k] = { contract: String(contract), fy: fy, no: no, reports: [], photos: 0, slips: 0, yudo: 0, parks: [] });
-    if (kind === 'report') { o.reports.push(val); if (val.park && o.parks.indexOf(val.park) < 0) o.parks.push(val.park); }
-    else if (kind === 'photos') o.photos += val;
-    else if (kind === 'slip') { o.slips++; if (val && o.parks.indexOf(val) < 0) o.parks.push(val); }
-    else if (kind === 'yudo') o.yudo++;
+function shijiPrev_(r) { try { var a = JSON.parse(r.pdfPrev || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+/* 照合の決まり：委託名の書き方のちがい（「高津区北部」だけ、など）と、公園名の別名・書き方のちがいをそろえる */
+function shijiPk_(s) {
+  return nameKey_(String(s || '').normalize('NFKC').replace(/第([一二三四五六七八九])/g, function (m, c) { return '第' + ('一二三四五六七八九'.indexOf(c) + 1); }).replace(/[ケが](?=丘|谷|崎|原|台)/g, 'ヶ'));
+}
+function shijiCtx_(items) {
+  var known = {}, names = {}, sites = [], al = {}, ids = {}, official = {};
+  var add = function (c) { var k = shijiKey_(c); if (k && k !== '委託なし' && !known[k]) { known[k] = 1; names[k] = String(c); } };
+  items.forEach(function (x) { add(x.contract); });
+  try { sites = siteBrief_(); } catch (e) {}   // 現場の一覧が読めなくても、名前がそのまま同じものはつながる
+  sites.forEach(function (s) { var k = shijiPk_(s.name); if (!k) return; al[k] = k; ids[String(s.id)] = k; official[k] = String(s.name); });
+  sites.forEach(function (s) { var k = shijiPk_(s.name); String(s.aliases || '').split(/[｜|、,，]/).forEach(function (a) { var n = shijiPk_(a); if (n && !al[n]) al[n] = k; }); });
+  var ctx = {
+    con: function (c) {   // 登録してある委託名の鍵。短く書いた名前は、当てはまる委託が1つだけのときに限って読みかえる
+      var k = shijiKey_(c); if (!k || k === '委託なし') return ''; if (known[k]) return k;
+      if (k.length < 4) return k; var hit = Object.keys(known).filter(function (n) { return n.indexOf(k) >= 0 || k.indexOf(n) >= 0; });
+      return hit.length === 1 ? hit[0] : k;
+    },
+    park: function (p) { var k = shijiPk_(p); return al[k] || k; },
+    siteOf: function (id) { return ids[String(id)] || ''; },
+    nameOf: function (k) { return official[k] || ''; },
+    items: items, byId: {}, ties: {}
   };
-  try { rows_('parks').forEach(function (r) { if (r.state === '削除') return; put(r.contract, shijiFy_(String(r.date || '').slice(0, 10)) || shashinFy_(r.at), r.order, 'report', { id: r.id, park: r.park, date: String(r.date || '').slice(0, 10), figures: Number(r.figures) || 0, by: r.updatedBy || r.by || '' }); }); } catch (e) {}
+  items.forEach(function (x) { ctx.byId[x.id] = x; x._c = ctx.con(x.contract); x._p = ctx.park(x.park); });
+  try { rows_('shijiTies').forEach(function (t) { var id = String(t.shijiId); if (id === '-' || ctx.byId[id]) ctx.ties[String(t.key)] = id; }); } catch (e) {}   // 消した指示への結びつけは、なかったことにする
+  return ctx;
+}
+/* 委託・公園・日付から、どの指示の作業かを決める。1つに決まるときだけ hit。決まらないときは cands（人が選ぶ） */
+function shijiFind_(ctx, contract, park, date) {
+  var c = ctx.con(contract), pk = ctx.park(park), d = String(date || '').slice(0, 10), fy = shijiFy_(d); if (!pk) return { hit: '', cands: [] };
+  var same = ctx.items.filter(function (x) { return x._p === pk && (!c || x._c === c) && (fy === '' || Number(x.fy) === fy); });
+  if (fy === '') return { hit: '', cands: same.map(function (x) { return x.id; }) };
+  var live = same.filter(function (x) { var end = x.state === '提出済' ? String(x.stateAt || '').slice(0, 10) : ''; return (!x.date || x.date <= d) && (!end || d <= end); });
+  if (live.length === 1) return { hit: live[0].id, cands: [] };
+  return { hit: '', cands: (live.length ? live : same).map(function (x) { return x.id; }) };
+}
+function shijiItems_() { return rows_('shiji').filter(function (r) { return r.state !== '削除'; }).map(shijiOut_); }
+/* 委託名＋年度＋指示番号ごとに、ほかのアプリの記録を集める。loose＝番号がなく、公園名と日付でも決まらなかった記録
+   決め方の順：手で結びつけたもの → 指示番号 → 公園名と日付（1つに決まるときだけ） */
+function shijiLinks_(ctx) {
+  var L = {}, loose = [];
+  var slot = function (contract, fy, no) { var k = shijiKey_(contract) + '|' + fy + '|' + no; return L[k] || (L[k] = { contract: String(contract), fy: fy, no: no, reports: [], photos: 0, slips: 0, yudo: 0, parks: [], kais: [] }); };
+  var place = function (key, contract, park, date, fy, no) {   // どこに入れるか。how：tie＝手で／no＝番号／auto＝公園名と日付
+    var t = ctx.ties[key], x; no = shijiNo_(no);
+    if (t === '-') return { how: 'off' };
+    if (t) { x = ctx.byId[t]; return { how: 'tie', o: slot(x.contract, x.fy, x.no) }; }
+    if (no && fy !== '') {
+      var c = ctx.con(contract); if (!c) return { how: '' };
+      x = ctx.items.filter(function (i) { return i._c === c && String(i.fy) === String(fy) && i.no === no; })[0];
+      return { how: 'no', o: x ? slot(x.contract, x.fy, x.no) : slot(ctx.items.concat([{ _c: c, contract: contract }]).filter(function (i) { return i._c === c; })[0].contract, fy, no) };
+    }
+    var f = shijiFind_(ctx, contract, park, date); if (f.hit) { x = ctx.byId[f.hit]; return { how: 'auto', o: slot(x.contract, x.fy, x.no) }; }
+    return { how: '', cands: f.cands };
+  };
+  var park_ = function (o, p) { if (p && o.parks.indexOf(p) < 0) o.parks.push(p); };
+  try { rows_('parks').forEach(function (r) {
+    if (r.state === '削除') return;
+    var d = String(r.date || '').slice(0, 10), key = 'report|' + r.id, v = { id: r.id, park: r.park, date: d, figures: Number(r.figures) || 0, by: r.updatedBy || r.by || '' };
+    var s = place(key, r.contract, r.park, d, shijiFy_(d) || shashinFy_(r.at), r.order); v.how = s.how;
+    if (s.o) { s.o.reports.push(v); park_(s.o, r.park); }
+    else loose.push({ key: key, kind: 'report', contract: r.contract, park: r.park, date: d, by: v.by, at: String(r.at || '').slice(0, 10), off: s.how === 'off', cands: s.cands || [] });
+  }); } catch (e) {}
   try {
-    var kai = {}, cnt = {};
+    var cnt = {};
     rows_('shashinPhotos').forEach(function (p) { if (!p.state && p.kai && String(p.excluded) !== 'true') cnt[p.kai] = (cnt[p.kai] || 0) + 1; });
-    rows_('shashinKai').forEach(function (k) { if (k.state === '削除' || String(k.scope).indexOf('C|') !== 0) return; kai[k.kaiId] = 1; put(String(k.scope).slice(2), Number(k.fy) || '', k.order, 'photos', cnt[k.kaiId] || 0); });
+    rows_('shashinKai').forEach(function (k) {
+      if (k.state === '削除' || String(k.scope).indexOf('C|') !== 0) return;
+      var con = String(k.scope).slice(2), n = cnt[k.kaiId] || 0, key = 'kai|' + k.kaiId, ids = String(k.sites || '').replace(/[\[\]"\s]/g, '').split(',').filter(String), pk = ids.length === 1 ? ctx.nameOf(ctx.siteOf(ids[0])) : '';
+      var s = place(key, con, pk, String(k.start || '').slice(0, 10), Number(k.fy) || '', k.order);
+      if (s.o) { s.o.photos += n; s.o.kais.push({ id: k.kaiId, name: k.name, n: n, how: s.how }); }
+      else if (n) loose.push({ key: key, kind: 'kai', contract: con, park: pk, name: k.name, n: n, date: String(k.start || '').slice(0, 10), off: s.how === 'off', cands: s.cands || [] });
+    });
   } catch (e) {}
-  try { rows_('zaizaiOrders').forEach(function (z) { put(z.contract, shashinFy_(z.at), z.order, 'slip', String(z.site || '')); }); } catch (e) {}
+  try { rows_('zaizaiOrders').forEach(function (z) { var s = place('', z.contract, z.site, '', shashinFy_(z.at), z.order); if (s.o) { s.o.slips++; park_(s.o, String(z.site || '')); } }); } catch (e) {}
   try {
     rows_('yudo').forEach(function (y) {
       if (y.state === '削除') return; var rt = []; try { rt = JSON.parse(y.routes || '[]'); } catch (e) {}
-      var seen = {}; rt.forEach(function (x) { var n = shijiNo_(x && x.order); if (n && !seen[n]) { seen[n] = 1; put(y.contract, shijiFy_(String(y.date || '').slice(0, 10)), n, 'yudo'); } });
+      var seen = {}, d = String(y.date || '').slice(0, 10);
+      rt.forEach(function (x) { var n = shijiNo_(x && x.order); if (n && !seen[n]) { seen[n] = 1; var s = place('', y.contract, x.site, d, shijiFy_(d), n); if (s.o) s.o.yudo++; } });
     });
   } catch (e) {}
-  return L;
+  return { links: L, loose: loose };
+}
+/* 日報から、指示ごとの作業日・人・人工を集める（日報は読むだけ）。人工の足し方は日報の集計・日報実績カレンダーと同じ
+   amb＝どの指示か決められない日（指示が2つある・指示の日より前）、none＝指示書が登録されていない公園 */
+function shijiNippou_(fy) {
+  var items = shijiItems_(), ctx = shijiCtx_(items), cons = {}, parks = {}, n = 0;
+  items.forEach(function (x) { if (Number(x.fy) !== fy) return; n++; cons[x._c] = 1; parks[x._p] = 1; });
+  if (!n) return { ok: true, fy: fy, by: {}, amb: [], none: [] };
+  var want = {}, today = ymd_(new Date()), to = (fy + 1) + '-03-31'; if (to > today) to = today;
+  for (var d = fy + '-04-01'; d <= to; d = addDays_(d, 1)) want[d] = 1;
+  var recs = jissekiRows_(want), G = {}, r2 = function (v) { return Math.round(v * 100) / 100; };
+  var put = function (r, est) {
+    var c = ctx.con(r.con), pk = ctx.park(r.site); if (!pk || (c ? !cons[c] : !parks[pk])) return;
+    var k = r.date + '|' + pk, g = G[k] || (G[k] = { key: 'nippou|' + k, date: r.date, con: r.con, pk: pk, site: r.site, n: 0, names: [], est: [], works: [] });
+    g.n += r.ninku; if (!g.con) g.con = r.con; var a = est ? g.est : g.names; if (r.author && a.indexOf(r.author) < 0) a.push(r.author);
+    if (r.work && g.works.indexOf(r.work) < 0) g.works.push(r.work);
+  };
+  recs.forEach(function (r) { put(r); }); jissekiMissing_(recs).forEach(function (r) { put(r, true); });
+  var by = {}, amb = [], none = {}, off = [];
+  Object.keys(G).sort().forEach(function (k) {
+    var g = G[k], t = ctx.ties[g.key], f = t ? { hit: t, cands: [] } : shijiFind_(ctx, g.con, g.site, g.date);
+    var v = { key: g.key, date: g.date, site: g.site, n: r2(g.n), names: g.names, est: g.est, works: g.works.map(function (w) { return String(w).slice(0, 80); }).slice(0, 4), how: t ? 'tie' : 'auto' };
+    if (t === '-') { off.push(v); return; }
+    if (f.hit) { var o = by[f.hit] || (by[f.hit] = { days: [], n: 0, first: v.date, last: v.date }); o.days.push(v); o.n = r2(o.n + g.n); o.last = v.date; return; }
+    if (f.cands.length) { v.cands = f.cands; v.contract = g.con; amb.push(v); return; }
+    var q = ctx.con(g.con) + '|' + g.pk, e = none[q] || (none[q] = { contract: g.con, site: ctx.nameOf(g.pk) || g.site, days: 0, n: 0, first: g.date, last: g.date }); e.days++; e.n = r2(e.n + g.n); e.last = g.date;
+  });
+  return { ok: true, fy: fy, by: by, amb: amb, off: off, none: Object.keys(none).map(function (k) { return none[k]; }) };
+}
+/* 手で結びつける・外す。shijiId が空なら、手で決めたことを消して自動に戻す。取り消し用に前の値を返す */
+function shijiTie_(b) {
+  var key = String(b.key || ''), id = String(b.shijiId || ''), by = b.by || '';
+  if (!/^(report|kai|nippou)\|.+/.test(key)) return { ok: false, error: '結びつける記録が分かりません' };
+  var L = rows_('shiji'), of = function (i) { return L.filter(function (r) { return String(r.id) === i; })[0]; }, x = id && id !== '-' ? of(id) : null;
+  if (id && id !== '-' && (!x || x.state === '削除')) return { ok: false, error: 'この指示は見つかりませんでした' };
+  var old = rows_('shijiTies').filter(function (r) { return String(r.key) === key; })[0], prev = old ? String(old.shijiId) : '', px = prev && prev !== '-' ? of(prev) : null;
+  if (((x && x.state === '提出済') || (px && px.state === '提出済')) && !isAdmin_(by)) return { ok: false, error: '提出済の指示を変えるのは' + admins_().join('・') + 'だけができます' };
+  if (!id) { if (old) remove_('shijiTies', key); }
+  else upsert_('shijiTies', 'key', '', { key: key, shijiId: id, by: by, at: now_() }, by);
+  return { ok: true, prev: prev };
+}
+/* ほかのアプリの「指示を選ぶ」用：まだ出していない指示の一覧（軽い）。site＝現場の一覧にある正式な名前 */
+function shijiPick_() {
+  var items = shijiItems_(), ctx = shijiCtx_(items), t = {};
+  Object.keys(ctx.ties).forEach(function (k) { if (k.indexOf('report|') === 0 && ctx.ties[k] !== '-') t[k.slice(7)] = ctx.ties[k]; });
+  return { ok: true, now: now_(), ties: t, items: items.map(function (x) { return { id: x.id, contract: x.contract, fy: x.fy, no: x.no, park: x.park, site: ctx.nameOf(x._p) || x.park, addr: x.addr, date: x.date, item: x.item, target: x.target, boss: x.boss, state: x.state }; }) };
 }
 function shijiGet_(a, p) {
   if (a === 'data') {
-    var items = rows_('shiji').filter(function (r) { return r.state !== '削除'; }).map(shijiOut_);
-    var cs = {};
-    try { siteList_().forEach(function (s) { if (s.contract && s.state !== '終了') cs[String(s.contract)] = 1; }); } catch (e) {}   // 現場マスタが読めなくても、登録済みの委託名で動く
+    var items = shijiItems_(), cs = {}, sites = [];
+    try { siteList_().forEach(function (s) { if (s.contract && s.state !== '終了') cs[String(s.contract)] = 1; if (s.kind === '公共' || s.contract) sites.push({ name: s.name, contract: s.contract, state: s.state, aliases: s.aliases || '' }); }); } catch (e) {}   // 現場マスタが読めなくても、登録済みの委託名で動く
     items.forEach(function (x) { if (x.contract) cs[x.contract] = 1; });
-    return { ok: true, items: items, links: shijiLinks_(), contracts: Object.keys(cs).sort(), admins: admins_(), now: now_() };
+    var lk = shijiLinks_(shijiCtx_(items)); items.forEach(function (x) { delete x._c; delete x._p; });
+    return { ok: true, items: items, links: lk.links, loose: lk.loose, contracts: Object.keys(cs).sort(), sites: sites, admins: admins_(), now: now_() };
   }
+  if (a === 'pick') return shijiPick_();
+  if (a === 'nippou') return shijiNippou_(Number(p.fy) || shashinFy_(null));   // 日報を読むので少し時間がかかる。画面は先に出しておき、あとから足す
   if (a === 'count') {   // 現場ノート・ホーム用：今年度のまだ出していない指示の数（軽い）
     var fy = shashinFy_(null), c = { todo: 0, wait: 0, bad: 0 };
     rows_('shiji').forEach(function (r) { if (r.state === '削除' || r.state === '提出済' || Number(r.fy) !== fy) return; c.todo++; if (r.state === '確認待ち') c.wait++; if (r.state === '直してほしい') c.bad++; });
@@ -5415,8 +5524,9 @@ function shijiGet_(a, p) {
   }
   if (a === 'pdf') {
     var r = rows_('shiji').filter(function (x) { return String(x.id) === String(p.id); })[0];
-    if (!r || !r.pdfId) return { ok: false, error: '指示書のPDFがありません' };
-    try { var b = DriveApp.getFileById(r.pdfId).getBlob(); return { ok: true, mime: b.getContentType() || 'application/pdf', name: r.pdfName || b.getName(), data: Utilities.base64Encode(b.getBytes()) }; }
+    var pv = r && p.prev !== undefined && p.prev !== '' ? shijiPrev_(r)[Number(p.prev)] : null, fid = r && (p.prev !== undefined && p.prev !== '' ? pv && pv.id : r.pdfId);   // prev＝差し替える前の指示書（新しい順の番号）
+    if (!fid) return { ok: false, error: '指示書のPDFがありません' };
+    try { var b = DriveApp.getFileById(fid).getBlob(); return { ok: true, mime: b.getContentType() || 'application/pdf', name: (pv ? pv.name : r.pdfName) || b.getName(), data: Utilities.base64Encode(b.getBytes()) }; }
     catch (e) { return { ok: false, error: '指示書のPDFを開けませんでした：' + e }; }
   }
   return { ok: false, error: 'unknown action' };
@@ -5449,16 +5559,37 @@ function shijiSave_(b) {
   if (dup) return { ok: false, error: '第' + o.no + '回（' + (dup.park || '') + '）はもう登録されています', dupId: dup.id };
   if (!o.id) { o.by = by; o.at = now_(); o.state = ''; }
   else if (!list.some(function (r) { return String(r.id) === o.id; })) return { ok: false, error: 'この指示は見つかりませんでした（消されたかもしれません）' };
-  var r = upsert_('shiji', 'id', 'J', o, by);
-  if (b.pdf) {
+  var r = upsert_('shiji', 'id', 'J', o, by), row = function () { return rows_('shiji').filter(function (x) { return String(x.id) === r.id; })[0]; };
+  if (b.pdf) {   // 差し替えのときは、前の指示書も消さずに残す（どこが直ったか見くらべられるように）
     var mime = b.mime || 'application/pdf', name = '指示' + o.no + '回_' + o.park.replace(/[\\\/:*?"<>|]/g, '') + (/pdf/.test(mime) ? '.pdf' : '.jpg');
     var f = shijiFolder_(o.fy, o.contract).createFile(Utilities.newBlob(Utilities.base64Decode(b.pdf), mime, name));
-    var old = rows_('shiji').filter(function (x) { return String(x.id) === r.id; })[0];
-    if (old && old.pdfId) { try { DriveApp.getFileById(old.pdfId).setTrashed(true); } catch (e) {} }
-    upsert_('shiji', 'id', 'J', { id: r.id, pdfId: f.getId(), pdfName: b.pdfName || name }, by);
+    var old = row(), pv = old ? shijiPrev_(old) : [];
+    if (old && old.pdfId) {
+      pv.unshift({ id: old.pdfId, name: old.pdfName || '', at: now_() });
+      try { DriveApp.getFileById(old.pdfId).setName(name.replace(/(\.\w+)$/, '_前' + pv.length + '$1')); } catch (e) {}
+    }
+    upsert_('shiji', 'id', 'J', { id: r.id, pdfId: f.getId(), pdfName: b.pdfName || name, pdfPrev: JSON.stringify(pv) }, by);
+  } else if (b.pdfBack && o.id) {   // 差し替えの取り消し：1つ前の指示書に戻す
+    var cur = row(), pv2 = shijiPrev_(cur), top = pv2.shift();
+    if (top) { if (cur.pdfId) { try { DriveApp.getFileById(cur.pdfId).setTrashed(true); } catch (e) {} } upsert_('shiji', 'id', 'J', { id: r.id, pdfId: top.id, pdfName: top.name, pdfPrev: JSON.stringify(pv2) }, by); }
   }
-  var row = rows_('shiji').filter(function (x) { return String(x.id) === r.id; })[0];
-  return { ok: true, id: r.id, item: row ? shijiOut_(row) : null };
+  var site = null;   // 公園を現場の一覧へ（日報・残材処分などで選べるように）。もうあれば何もしない
+  if (!b.noSite) { try { site = addSitesFromNippou_([{ site: o.park, cat: '公共', contract: o.contract, from: '指示書' }], by).results[0]; } catch (e) { site = { ok: false }; } }
+  var w = row();
+  return { ok: true, id: r.id, item: w ? shijiOut_(w) : null, site: site };
+}
+/* 登録を取り消したとき、その登録で現場の一覧に足した公園を消す。指示書から足した仮登録のままで、日報が1件もないものだけ */
+function shijiDropSite_(id, park) {
+  var t = siteSheet_(), v = t.sh.getDataRange().getValues(), c = siteCols_(t.head);
+  for (var i = v.length - 1; i >= 1; i--) {
+    if (String(v[i][c.id]) !== id || nameKey_(v[i][c.name]) !== nameKey_(park)) continue;
+    if (String(v[i][c.state]) === '仮登録' && String(c.note == null ? '' : v[i][c.note]).indexOf('指示書から追加') === 0 && !(c.count != null && Number(v[i][c.count]))) { t.sh.deleteRow(i + 1); siteBriefClear_(); }
+    return;
+  }
+}
+function shijiSkip_(b) {   // 写真をほかで撮ったときなど、抜けの知らせに出さない
+  var x = rows_('shiji').filter(function (r) { return String(r.id) === String(b.id); })[0]; if (!x) return { ok: false, error: 'この指示は見つかりませんでした' };
+  upsert_('shiji', 'id', 'J', { id: String(x.id), skip: b.skip === 'photos' ? 'photos' : '' }, b.by); return { ok: true, prev: x.skip || '' };
 }
 /* 状態：スタッフは「確認待ち」にできる。「直してほしい」「提出済」と、それを戻すのは親方だけ */
 function shijiState_(b) {
@@ -5476,6 +5607,7 @@ function shijiState_(b) {
   if (b.memo != null) o.memo = String(b.memo);
   if (b.restore) { o.stateBy = String(b.restore.stateBy || ''); o.stateAt = String(b.restore.stateAt || ''); o.memo = String(b.restore.memo || ''); }
   upsert_('shiji', 'id', 'J', o, by);
+  if (st === '削除' && b.dropSite) { try { shijiDropSite_(String(b.dropSite), String(r.park)); } catch (e) {} }
   var row = rows_('shiji').filter(function (x) { return String(x.id) === id; })[0];
   return { ok: true, prev: prev, item: row && row.state !== '削除' ? shijiOut_(row) : null };
 }
@@ -5664,7 +5796,7 @@ function jissekiMissing_(recs) {
   });
   Object.keys(want).sort().forEach(function (t) {
     var ws = want[t], room = Math.max(0, 1 - (tot[t] || 0)), all = ws.reduce(function (s, w) { return s + w.v; }, 0), q = all > room ? room / all : 1;
-    ws.forEach(function (w) { var v = r2(w.v * q); if (v) out.push({ date: w.r.date, site: w.r.site, author: w.n, ninku: v }); });
+    ws.forEach(function (w) { var v = r2(w.v * q); if (v) out.push({ date: w.r.date, con: w.r.con, site: w.r.site, author: w.n, ninku: v }); });
   });
   return out;
 }
@@ -5673,13 +5805,13 @@ function jissekiRows_(want) {
   var fy = (Number(td.slice(5, 7)) < 4 ? Number(td.slice(0, 4)) - 1 : td.slice(0, 4)) + '-04-01', old = Object.keys(want).some(function (d) { return d < fy; });   // 前の年度の日報はアーカイブに移っている
   (old ? ['日報データ', '日報アーカイブ'] : ['日報データ']).forEach(function (sn) {
     var sh = ss.getSheetByName(sn); if (!sh || sh.getLastRow() < 2) return;
-    var v = sh.getDataRange().getValues(), h = v[0].map(String), c = {}, reg = h.indexOf('登録日時');
+    var v = sh.getDataRange().getValues(), h = v[0].map(String), c = {}, reg = h.indexOf('登録日時'), wk = h.indexOf('業務内容');
     ['日付', '作成者', '委託', '現場名', '人工', '作業人員', '途中合流', '応援'].forEach(function (k) { c[k] = h.indexOf(k); if (c[k] < 0) throw new Error(sn + 'に「' + k + '」の列がありません'); });
     for (var i = 1; i < v.length; i++) {
       var d = v[i][c['日付']]; d = d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d || '').replace(/\//g, '-').slice(0, 10);
       if (!want[d]) continue;
       var at = reg < 0 ? '' : v[i][reg];
-      out.push({ date: d, author: String(v[i][c['作成者']] || ''), con: String(v[i][c['委託']] || ''), site: String(v[i][c['現場名']] || '').trim(), ninku: Number(v[i][c['人工']]) || 0, at: at instanceof Date ? at.getTime() : 0,
+      out.push({ date: d, author: String(v[i][c['作成者']] || ''), con: String(v[i][c['委託']] || ''), site: String(v[i][c['現場名']] || '').trim(), ninku: Number(v[i][c['人工']]) || 0, at: at instanceof Date ? at.getTime() : 0, work: wk < 0 ? '' : String(v[i][wk] || '').trim(),
         raw: String(v[i][c['現場名']] || ''), mem: String(v[i][c['作業人員']] || '').split('・').filter(String),
         names: [c['作業人員'], c['途中合流'], c['応援']].map(function (x) { return String(v[i][x] || ''); }).join('・').split(/[・、,，\s]+/).map(jissekiPerson_).filter(Boolean) });
     }

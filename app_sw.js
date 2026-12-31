@@ -6,7 +6,7 @@
    ・やめたいとき：このファイルと tc_sw.js の中身を「self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.registration.unregister()));」に入れかえる */
 const CACHE = 'app-shell-v1';
 const PAGES = ['index', 'timecard', 'nippou_app', 'zaizai', 'alcohol_app', '現場調査入力'];
-const PARTS = ['lib/app_base.js', 'lib/tc_today.js', 'lib/exceljs.min.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png'];
+const PARTS = ['lib/app_base.js', 'lib/shiji_pick.js', 'lib/tc_today.js', 'lib/exceljs.min.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png'];
 const BASE = new URL('./', self.location.href).href;
 const WAIT = 60000;   // 裏で新しい版を取りに行くとき、あきらめるまで
 

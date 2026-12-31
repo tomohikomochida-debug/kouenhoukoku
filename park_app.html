@@ -484,6 +484,7 @@ body.ui-new[data-nuview="prep"] #nuTools{display:none}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+<script src="lib/shiji_pick.js?v=1" defer></script>
 <link rel="manifest" href="manifest.webmanifest">
 </head>
 <body>
@@ -496,8 +497,8 @@ body.ui-new[data-nuview="prep"] #nuTools{display:none}
       <input id="contractName" placeholder="高津区北部" style="width:100%">
       <div style="border-top:1px solid var(--line);margin:12px 0 10px"></div>
       <h3 style="margin:0 0 6px">施工条件</h3>
-      <label class="fld">指示番号（実績の管理用）</label>
-      <input id="orderNo" placeholder="例：5082000633-3" style="width:100%">
+      <label class="fld">指示番号（回の数字だけ）</label>
+      <div style="display:flex;gap:8px"><input id="orderNo" placeholder="例：29" style="flex:1;min-width:0"><button type="button" id="cfgShiji" style="flex:none;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:7px 12px;font-size:14px;font-weight:700;cursor:pointer">📁 指示を選ぶ</button></div>
       <label class="fld">実施年月日</label>
       <input id="workDate" type="date" style="width:100%">
       <label class="fld">着手年月日（別日のとき）</label>
@@ -710,6 +711,7 @@ body.ui-new[data-nuview="prep"] #nuTools{display:none}
     <div class="sec">
       <h3>保存 / 書き出し</h3>
       <button class="btn" id="cloudSave">☁️ クラウドに保存<small>みんなの共有（Googleドライブ）へ。設定は要りません</small></button>
+      <button class="btn" id="shijiBtn">📁 指示を選ぶ<small>委託名・指示番号・公園名がまとめて入ります</small></button>
       <button class="btn ghost" id="cloudOpen">☁️ クラウドから開く<small>みんなが保存した公園の一覧から選びます</small></button>
       <button class="btn ghost" id="histBtn">🕘 履歴（前の版に戻す）<small>間違えて直したときに。30分おき・ほかの人が直す前の版を10個まで</small></button>
       <div style="border-top:1px solid var(--line);margin:12px 0 10px"></div>
@@ -6248,6 +6250,40 @@ $('parkName').addEventListener('change',()=>{
   const hit=pkParks.filter(x=>x.park===p); const cs=[...new Set(hit.map(x=>x.contract))];
   if(cs.length===1){ c.value=cs[0]; c.dispatchEvent(new Event('input',{bubbles:true})); c.dispatchEvent(new Event('change',{bubbles:true})); }
 });
+/* ---------- 指示を選ぶ（案件（指示書）に登録された指示から、委託名・指示番号・公園名を入れる） ---------- */
+const SJ_IDS=['contractName','orderNo','parkName','supervisorName','rpNo','rpAddr'];
+function sjSet(id,v){ const el=$(id); if(!el||el.value===v) return; el.value=v; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); }
+function sjPick(){
+  if(RO.on){ alert('いまは見るだけで開いています。直すときは「編集する」を押してから選んでください。'); return; }
+  if(!window.ShijiPick){ alert('指示の一覧を読み込めませんでした。電波のよい所で開き直すか、「施工条件・報告書の設定」で指示番号を入れてください。'); return; }
+  ShijiPick.open({ title:'どの指示の報告ですか', contract:($('contractName').value||'').trim(), park:($('parkName').value||'').trim(), current:$('orderNo').value, onPick:sjApply,
+    onManual:()=>{ $('cfgBox').classList.add('on'); setTimeout(()=>$('orderNo').focus(),50); },
+    onClear:()=>{ const was=$('orderNo').value; sjSet('orderNo',''); sjLabel(); ShijiPick.snack('指示を外しました',()=>{ sjSet('orderNo',was); sjLabel(); }); } });
+}
+function sjApply(x){
+  const name=x.site||x.park, now=($('parkName').value||'').trim(), old={}; SJ_IDS.forEach(i=>{ old[i]=$(i)?$(i).value:''; });
+  if(now&&!ShijiPick.samePark(x,now)&&(state.features.length||state.img)&&!confirm('いま開いている公園は「'+now+'」です。\n選んだ指示は「'+name+'」です。\n\n公園名を「'+name+'」に変えて、この指示を入れますか？')) return;
+  sjSet('contractName',x.contract); sjSet('orderNo',String(x.no)); if(!now||!ShijiPick.samePark(x,now)) sjSet('parkName',name);
+  if(!old.supervisorName&&x.boss) sjSet('supervisorName',x.boss);
+  if(!old.rpAddr&&x.addr) sjSet('rpAddr',x.addr);
+  if(!old.rpNo||old.rpNo===ShijiPick.noOf(old.orderNo)) sjSet('rpNo',String(x.no));   // 報告書の「第何回」。手で別の番号を入れてあれば、そのまま
+  const np=$('nuPark'); if(np) np.value=$('parkName').value;
+  sjLabel(); renderPkMatch(true);
+  ShijiPick.snack(ShijiPick.label(x)+' を入れました'+($('rpNo').value!==String(x.no)?'（報告書の「第何回」は '+$('rpNo').value+' のままです）':''),()=>{ SJ_IDS.forEach(i=>sjSet(i,old[i])); if(np) np.value=$('parkName').value; sjLabel(); });
+}
+let sjLast='';
+function sjLabel(){
+  const b=$('shijiBtn'); if(!b||!window.ShijiPick) return;
+  const no=$('orderNo').value.trim(), con=($('contractName').value||'').trim(), park=($('parkName').value||'').trim(), id=state.cloudId||'';
+  if(!no&&id&&!RO.on&&sjLabel.tie!==id){ const x=ShijiPick.tieOf(id); if(x){ sjLabel.tie=id; $('orderNo').value=String(x.no); if(!con) $('contractName').value=x.contract; return sjLabel(); } }   // 案件アプリで後から結びつけた記録は、番号を入れて見せる
+  const L=no?[]:ShijiPick.list({contract:con,park}), key=[no,con,park,L.map(x=>x.id).join()].join('|'); if(key===sjLast) return; sjLast=key;
+  const x=no?ShijiPick.find(con,no):null;
+  const t=no?['📁 指示：第'+(ShijiPick.noOf(no)||no)+'回'+(x?'　'+(x.site||x.park):''),'押すと選び直せます']:L.length?['📁 指示を選ぶ',(park?'この公園の指示が':'まだ出していない指示が')+L.length+'つあります：'+L.slice(0,3).map(i=>'第'+i.no+'回').join('・')]:['📁 指示を選ぶ','委託名・指示番号・公園名がまとめて入ります'];
+  b.firstChild.textContent=t[0]; b.querySelector('small').textContent=t[1];
+}
+$('shijiBtn').onclick=sjPick; $('cfgShiji').onclick=sjPick;
+window.addEventListener('load',()=>{ if(window.ShijiPick) ShijiPick.load().then(sjLabel); });
+setInterval(sjLabel,1500);
 // 選んだ画像を、わくの縦横比に合わせて白地の中央に置き直す（つぶれ防止）。印刷用に3倍解像度。
 function rpFitMap(dataURL){
   return new Promise((res,rej)=>{
@@ -6481,7 +6517,7 @@ new ResizeObserver(resize).observe(cv.parentElement);resize();
     const gPrep=grp('g-prep','準備（図面と縮尺）');
     const openRow=document.createElement('div');
     gPrep.appendChild(openRow);
-    move($('cloudOpen'),openRow); move($('histBtn'),openRow); move($('openJson'),openRow);
+    move($('shijiBtn'),openRow); move($('cloudOpen'),openRow); move($('histBtn'),openRow); move($('openJson'),openRow);
     move($('secMap'),gPrep); move($('secCal'),gPrep); move($('scanSec'),gPrep);   // 3Dスキャンの木（LASを取り込む）も準備に
     const tip=document.createElement('div'); tip.className='legend'; tip.style.marginTop='4px';
     tip.textContent='図面を読み込んで縮尺を合わせたら、上の「入力」へ。'; gPrep.appendChild(tip);
