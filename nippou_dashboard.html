@@ -885,7 +885,7 @@ async function readBoard(file){
 /* ---- 請求の明細（BOARD用）：現場と期間を選ぶと、日報から明細の行を作る ----
    数え方と行の形は lib/ninku_core.js の billDays・billRows。金額が入るので、ログインした親方・事務担当の画面にだけ出し、記録は社外秘のファイルに置く。
    出した日は「請求済み」になり、次からはチェックが外れて出る（同じ日を2回請求しないため）。取り消せる */
-let BL=null, BLWAIT='', BLNAMES={}; const BLS={};   // BLS＝書きかけ（画面を閉じても、読み直すまでは残る）
+let BL=null, BLWAIT='', BLNAMES={}, BLRUN={}; const BLS={};   // BLS＝書きかけ（画面を閉じても、読み直すまでは残る）
 const RATES=[0,10,15,20,25,30], RATE0=20, bFree=()=>BL.rfree||!RATES.includes(BL.rate);   // 諸経費の選択肢と、基本の割合（前に出した現場は、前と同じ割合から始める）
 const bNum=v=>{ const n=Number(String(v==null?'':v).normalize('NFKC').replace(/[^\d.]/g,'')); return isFinite(n)?n:0; }, bCom=v=>v?Number(v).toLocaleString():'';
 const bRange=b=>`${b.from.slice(0,4)===b.to.slice(0,4)?'':b.from.slice(0,4)+'年'}${md(b.from)}${b.from===b.to?'':'〜'+md(b.to)}（${yen(b.amount)}・税抜）`;
@@ -941,12 +941,12 @@ function sumBill(N){   // 金額の所だけ書き直す（入力中の欄はそ
   $id('blT').innerHTML=`<tr><td>小計（${r.ninku}人工）</td><td>${yen(r.sub)}</td></tr><tr><td>諸経費${BL.rate?'（'+BL.rate+'％）':'なし'}</td><td>${yen(r.fee)}</td></tr><tr><td>税抜</td><td>${yen(r.total)}</td></tr><tr class="tt"><td>税込（10％）</td><td>${yen(r.all)}</td></tr>`;
 }
 async function nameBill(D){   // 品名の下書き（手で直した行は変えない。使えなくても、日報の言葉をつないだ品名で出せる）
-  const g=BL.g, need=D.filter(d=>d.auto&&d.works.length&&BLNAMES[g+'|'+d.k]===undefined), note=t=>{ const n=$id('blN'); if(n){ n.hidden=!t; n.textContent=t||''; } }; if(!need.length) return;
-  note('品名を日報からまとめています…'); need.forEach(d=>BLNAMES[g+'|'+d.k]=''); let bad=false;
+  const g=BL.g, need=D.filter(d=>d.auto&&d.works.length&&BLNAMES[g+'|'+d.k]===undefined), note=t=>{ const n=$id('blN'); if(n){ n.hidden=!t; n.textContent=t||''; } }, WAITING='品名を日報からまとめています…（20秒ほど）'; if(!need.length){ if(BLRUN[g]) note(WAITING); return; }
+  note(WAITING); BLRUN[g]=(BLRUN[g]||0)+1; need.forEach(d=>BLNAMES[g+'|'+d.k]=''); let bad=false;   // BLRUN＝まとめている途中の数（日付を変えて重なっても、全部終わるまで知らせを出しておく）
   for(let i=0;i<need.length;i+=30){ const part=need.slice(i,i+30); try{ const r=await gpost({mode:'billNames',items:part.map(d=>({k:d.k,w:d.works.map(w=>w.work)}))},60000); if(!r.ok) throw new Error(r.error); part.forEach(d=>{ if(r.names[d.k]) BLNAMES[g+'|'+d.k]=r.names[d.k]; }); }catch(e){ bad=true; part.forEach(d=>delete BLNAMES[g+'|'+d.k]); break; } }
-  if(!BL||BL.g!==g||!$id('bl')) return;
+  BLRUN[g]--; if(!BL||BL.g!==g||!$id('bl')) return;
   const N=billNow(); $id('bl').querySelectorAll('.bd[data-i]').forEach(x=>{ const d=N.days[+x.dataset.i], t=x.querySelector('textarea'); if(d.auto&&document.activeElement!==t){ t.value=d.name; bGrow(t); } });
-  note(bad?'品名は、日報の言葉をそのままつないでいます。必要なら直してください。':'');
+  note(BLRUN[g]?WAITING:bad?'品名は、日報の言葉をそのままつないでいます。必要なら直してください。':'');
 }
 function billEdit(e){
   if(!BL||!e.target.closest('#bl')) return; const x=e.target, v=x.value, b=x.dataset.b, row=x.closest('.bd'), fin=e.type==='change';
