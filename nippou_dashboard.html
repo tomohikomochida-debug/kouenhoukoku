@@ -172,6 +172,17 @@ details.fd>.in{padding:0 16px 14px}
 .stb td:first-child{text-align:left;font-size:13px;font-weight:700;line-height:1.3;padding:9px 6px 9px 0;overflow-wrap:anywhere}
 .stb td div{border-radius:6px;padding:6px 0;line-height:1.2}.stb td small{display:block;white-space:nowrap;letter-spacing:-.02em;font-size:10px;color:var(--bark);font-weight:600}
 .stb td:last-child{font-weight:800;color:var(--leaf)}.stb tr{cursor:pointer}.stb tfoot td{border-top:2px solid var(--leaf);font-weight:800;padding:9px 2px}.stb tfoot tr{cursor:default}
+/* 請求の明細（BOARD用） */
+.bl .rg{display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center}.bl input,.bl textarea{font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink);padding:9px 10px;min-width:0;width:100%}
+.bl .qk{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.bl .qk button,.bl .sm{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:var(--leaf);cursor:pointer}
+.bl .pr{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}.bl .pr label{font-size:12px;font-weight:700;color:var(--bark)}.bl .pr input{margin-top:3px;text-align:right}
+.bl .h3{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;color:var(--leaf);margin:16px 0 2px}.bl .h3 span{flex:1}
+.bl .bd{display:grid;grid-template-columns:26px 1fr;gap:4px 10px;border-top:1px solid var(--line);padding:11px 0}.bl .bd.off{opacity:.5}
+.bl .bd>input[type=checkbox]{width:24px;height:24px;margin:8px 0 0;padding:0;accent-color:var(--leaf)}
+.bl .nm{display:flex;gap:8px;align-items:flex-start}.bl .nm .sm{flex:none;white-space:nowrap}.bl .nm b{flex:none;min-width:44px;padding-top:9px;font-size:15px;font-variant-numeric:tabular-nums}.bl .chk input{width:22px;height:22px;padding:0}.bl textarea{resize:none;overflow:hidden;line-height:1.45;display:block}
+.bl .bd>div{min-width:0}.bl .qt{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:14px}.bl .qt input{width:56px;padding:9px 7px;text-align:right}.bl .qt .u{width:46px;text-align:left}.bl .qt .p{width:84px}.bl .qt b{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bl .bw{margin-top:6px;font-size:12px;color:var(--bark)}.bl .bw summary{cursor:pointer;padding:3px 0}.bl .bw div{padding:4px 0;line-height:1.6}
+.bl .ob{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:9px 0;font-size:13px}.bl .ob span{flex:1;min-width:0;line-height:1.5}
 /* 書き方がちがう同じ現場の知らせ */
 .same{display:flex;align-items:center;gap:10px;background:var(--oneSoft);border:1px solid var(--one);border-radius:10px;padding:11px 14px;margin:14px 0;color:var(--ink);text-decoration:none;font-size:14px}
 .same span{flex:1;min-width:0}.same small{display:block;color:var(--bark);font-size:12px;overflow-wrap:anywhere}.same i{flex:none;font-style:normal;font-weight:700;color:#8A5218}
@@ -273,7 +284,7 @@ details.fd>.in{padding:0 16px 14px}
   <div id="gPage" hidden></div>
 </main>
 <div class="modal-bg" id="modalBg"><div class="modal-card"><button class="modal-x" id="modalX">×</button><div id="modalBody"></div></div></div>
-<script src="lib/ninku_core.js?v=2"></script>
+<script src="lib/ninku_core.js?v=3"></script>
 <script>
 const FALLBACK={"cur": [], "search": {}};
 const GAS_URL='https://script.google.com/macros/s/AKfycbz2iP9eN-79vKTgOvfY6_Vd9rJZ9IMuz4ILkrxE79Muqq0pvTZAAhBG3cMXpZV6ZU1-/exec';
@@ -752,6 +763,7 @@ function drawG(){
   const A=acc(), mine=A?A.accounts.filter(a=>a.g===GKEY):[], none=A?A.noAmount.filter(a=>a.g===GKEY):[], wait=A?A.noWork.filter(j=>j.gname&&(j.gname===o.name||Object.keys(o.sites).includes(j.gname))):[];
   pg.innerHTML=`<div class="gp-h"><button data-a="back">‹ 戻る</button><b>${esc(o.name)}</b></div>
    <div class="sum3"><div><b>${n1(o.total)}</b>${curFY}年度の人工</div><div><b>${o.dayCount}</b>作業した日</div><div><b>${p?n1(p.total):'−'}</b>去年度</div></div>${o.est>.04?`<div class="why">日報 ${n1(o.total-o.est)} ＋ 日報なしの人 ${n1(o.est)}</div>`:''}`
+   +(o.type==='other'||$id('moneyTab').hidden?'':`<button class="btn1" data-a="bill">請求の明細を作る（BOARD用）</button>${lastBill(o)?`<div class="why">前に出した分：${bRange(lastBill(o))}</div>`:''}`)
    +(o.type==='other'?'':fold('g_te','定期',`<div class="s4">${SEA.map(k=>`<div class="${s[k]?'':'z'}">${k}<b>${s[k]?n1(s[k]):'−'}</b>${ps[k]?'去年 '+n1(ps[k]):'&nbsp;'}</div>`).join('')}</div>${te.map((r,i)=>rdHTML(r,i)).join('')||'<div class="note">この年度の定期の作業はありません。</div>'}`,true,n1(o.teiki)+'人工')
    +(ta.length?fold('g_ta','単発',ta.map((r,i)=>rdHTML(r,te.length+i)).join(''),true,n1(o.tanpatsu)+'人工'):'')
    +(A?fold('g_mn','原価',mine.map(a=>acHTML(a,0,0,true)).join('')+none.map(a=>`<div class="why" style="margin:0 0 10px"><b>${a.kind||'この現場'}の ${n1(a.ninku)}人工は、金額がまだありません。</b></div>`).join('')+(wait.length?`<div class="why" style="margin-bottom:8px">日報がまだない案件</div>`+wait.map(j=>`<button class="rd one" data-job="${attr(j.id)}"><span class="a">${esc(j.name)}</span><span class="nk" style="font-size:14px">${yen(j.amount)}</span></button>`).join(''):'')+`<button class="btn2" data-a="addJob">金額を入れる</button>`,true):'')
@@ -869,19 +881,131 @@ async function readBoard(file){
   }catch(e){ showModal(`<div class="dl-title">読み込めませんでした</div><div class="note">${esc(/[ぁ-ん]/.test(e.message||'')?e.message:'ファイルを確かめて、もう一度お試しください')}</div>`,true); }
 }
 
+/* ---- 請求の明細（BOARD用）：現場と期間を選ぶと、日報から明細の行を作る ----
+   数え方と行の形は lib/ninku_core.js の billDays・billRows。金額が入るので、ログインした親方・事務担当の画面にだけ出し、記録は社外秘のファイルに置く。
+   出した日は「請求済み」になり、次からはチェックが外れて出る（同じ日を2回請求しないため）。取り消せる */
+let BL=null, BLWAIT='', BLNAMES={}; const BLS={};   // BLS＝書きかけ（画面を閉じても、読み直すまでは残る）
+const bNum=v=>{ const n=Number(String(v==null?'':v).normalize('NFKC').replace(/[^\d.]/g,'')); return isFinite(n)?n:0; }, bCom=v=>v?Number(v).toLocaleString():'';
+const bRange=b=>`${b.from.slice(0,4)===b.to.slice(0,4)?'':b.from.slice(0,4)+'年'}${md(b.from)}${b.from===b.to?'':'〜'+md(b.to)}（${yen(b.amount)}・税抜）`;
+const billsOf=o=>{ if(!ADM()||!MN.bills||!o) return []; const rs=NC.resolver([],KD.aliases); return MN.bills.filter(b=>!b.off&&(b.g===o.key||(o.type==='site'&&rs.site(b.site)===o.name))).sort((a,b)=>a.to<b.to?1:-1); };
+const lastBill=o=>billsOf(o)[0];
+const bG=()=>gBoth().find(x=>x.key===BL.g);
+function openBill(g,old){
+  if(!ADM()){ BLWAIT=g; if(isBossMe()&&!(MN&&MN.code==='auth')){ showModal('<div class="loading">金額の設定を読み込んでいます…</div>',true); if(mnErr||!MN){ MN=null; loadMoney(); } } else { showModal('<div id="blLg"></div>',true); drawLogin($id('blLg')); } return; }
+  const o=gBoth().find(x=>x.key===g); if(!o){ toast('この現場の日報が見つかりません'); return; }
+  if(old){ const d=old.data; BLS[g]={g,id:old.id,from:old.from,to:old.to,labor:d.labor,rate:d.rate,over:!!d.over,waste:{...d.waste,hand:true},extra:(d.extra||[]).map(x=>({...x})),e:Object.fromEntries((d.rows||[]).map(r=>[r.k,{on:r.on,name:r.name,q:r.q}])),done:true}; }
+  else if(!BLS[g]||BLS[g].done){
+    const L=lastBill(o), p=(L||(MN.bills||[]).filter(b=>!b.off).sort((a,b)=>a.at<b.at?1:-1)[0]||{}).data||(MN.billSet?{labor:MN.billSet.labor,rate:MN.billSet.rate,waste:{p:MN.billSet.waste}}:{}), f=$id('pFrom').value, t=$id('pTo').value, ds=Object.keys(o.days).sort(), end=ds[ds.length-1]||today();
+    let from=f||(L?NC.addDays(L.to,1):curFY+'-04-01'), to=t||(end<=today()?end:today()); if(to<from) to=today()<from?from:today();
+    BLS[g]={g,id:'',from,to,labor:p.labor||0,rate:p.rate||0,over:!!(L&&p.over),waste:{on:L?!!(p.waste&&p.waste.on):true,p:(p.waste||{}).p||0},extra:[],e:{}};
+  }
+  BL=BLS[g]; showModal('<div class="bl" id="bl"></div>',true); drawBill();
+}
+function billDaysNow(){ const o=bG(), paid={}; billsOf(o).filter(b=>b.id!==BL.id).forEach(b=>b.days.forEach(d=>paid[d]=b)); const con=o.type==='con', multi=con&&new Set(o.items.map(x=>x.r.site)).size>1;
+  return NC.billDays(o.items,{from:BL.from,to:BL.to,siteName:x=>multi?x.r.site||'':''}).map(d=>{ const e=BL.e[d.k]||{}; return {...d,paid:paid[d.date],on:e.on!=null?!!e.on:!paid[d.date],q:e.q!=null?e.q:BL.over?d.qo:d.q,auto:e.name==null,name:e.name!=null?e.name:BLNAMES[BL.g+'|'+d.k]||d.name}; }); }
+function billNow(){ const days=billDaysNow(), W=BL.waste, vis=NC.billVisits(days.filter(d=>d.on).map(d=>d.date)), w={on:W.on,q:W.hand?W.q:vis,p:W.p}; return {days,vis,waste:w,R:NC.billRows({days,labor:BL.labor,waste:w,extra:BL.extra,rate:BL.rate})}; }
+function drawBill(){
+  const el=$id('bl'); if(!el||!BL) return; const o=bG(), N=billNow(), D=N.days, t=today(), L=billsOf(o).filter(b=>b.id!==BL.id), min=(curFY-1)+'-04-01', wait=prevFY!==curFY-1&&BL.from<curFY+'-04-01', diff=D.some(d=>d.qo!==d.q||BL.over), rs=NC.resolver([],KD.aliases);
+  const paidD=new Set([].concat(...L.map(b=>b.days))), first=L.length?L[L.length-1].from:'', left=first?[...new Set(o.items.map(x=>x.r.date))].filter(d=>d>=first&&d<BL.from&&!paidD.has(d)).sort():[];   // 前に出した期間の中で、あとから日報が入った日など
+  const zz=(MN.disposal||[]).filter(z=>z.date>=BL.from&&z.date<=BL.to&&(o.type==='con'?NC.conKey(z.con)===NC.conKey(o.name):rs.site(z.site)===o.name));
+  el.innerHTML=`<div class="dl-title" style="font-size:17px;padding-right:30px">請求の明細　${esc(o.name)}</div>`
+   +`<div class="rg"><input type="date" data-b="from" value="${BL.from}" min="${min}" aria-label="ここから"><span>〜</span><input type="date" data-b="to" value="${BL.to}" min="${min}" aria-label="ここまで"></div>
+   <div class="qk">${L.length?`<button data-q="next">前の続き</button>`:''}<button data-q="this">今月</button><button data-q="last">先月</button><button data-q="fy">今年度</button></div>`
+   +(L.length?`<div class="why">前に出した分：${bRange(L[0])}</div>`:'')+(BL.done?`<div class="why"><b>出した明細を開いています。</b>直してもう一度出すと、上書きします。</div>`:'')
+   +(left.length?`<div class="why"><b>この期間より前に、請求していない日があります：</b>${left.slice(0,6).map(md).join('・')}${left.length>6?' ほか'+(left.length-6)+'日':''}</div>`:'')
+   +`<div class="pr"><label>1人工の単価（円）<input data-b="labor" inputmode="numeric" value="${bCom(BL.labor)}"></label><label>諸経費（小計の何％）<input data-b="rate" inputmode="decimal" value="${BL.rate||''}"></label></div>`
+   +`<div class="h3"><span>作業（${D.length}日）</span></div><div class="why" id="blN" style="margin:0 0 6px" hidden></div>`
+   +(wait?'<div class="note">前の年度の日報を読み込んでいます…</div>':'')
+   +(D.length?D.map((d,i)=>`<div class="bd${d.on?'':' off'}" data-i="${i}"><input type="checkbox" data-r="on"${d.on?' checked':''} aria-label="${md(d.date)}を入れる"><div><div class="nm"><b>${md(d.date)}</b><textarea rows="1" data-r="name" aria-label="品名">${attr(d.name)}</textarea></div><div class="qt"><input data-r="q" inputmode="decimal" value="${d.q}" aria-label="人工">人工${d.paid?`<span class="chip thin">請求済み</span>`:''}${d.one?`<span class="chip one">単発</span>`:''}<b data-m>${yen(d.q*BL.labor)}</b></div>
+     <details class="bw"><summary>${d.site?esc(d.site)+'　':''}${d.people.map(p=>esc(p.n)+(p.est?'（日報なし）':'')).join('・')}</summary>${d.works.map(w=>`<div><b>${esc(w.who)}</b>　${esc(w.work.replace(/\s+/g,' '))}</div>`).join('')||'<div>作業内容の記入がありません</div>'}</details></div></div>`).join(''):wait?'':'<div class="note">この期間の日報はありません。日付を変えてください。</div>')
+   +(diff?`<label class="chk" style="margin:6px 0 4px"><input type="checkbox" data-b="over"${BL.over?' checked':''}><span>延びた分も数える（1人1.25人工など、日報のとおり）</span></label>`:'')
+   +`<div class="h3"><span>そのほか</span></div>
+   <div class="bd${BL.waste.on?'':' off'}"><input type="checkbox" data-b="won"${BL.waste.on?' checked':''} aria-label="残材処分費を入れる"><div><div class="nm"><b style="padding-top:9px">残材処分費</b></div><div class="qt"><input data-b="wq" inputmode="decimal" value="${N.waste.q||''}" aria-label="台数">台<input class="p" data-b="wp" inputmode="numeric" value="${bCom(BL.waste.p)}" placeholder="1台の円" aria-label="1台の単価">円<b id="blW"></b></div><div class="why" style="margin-top:4px"><span id="blV"></span>${MN.disposalError?'残材処分の記録は、いま読めません。':'残材処分の記録は'+(zz.length?zz.length+'件（会社が払った額 '+yen(zz.reduce((s,z)=>s+z.amount,0))+'）':'ありません')+'。'}</div></div></div>`
+   +BL.extra.map((x,i)=>`<div class="bd" data-x="${i}"><span></span><div><div class="nm"><textarea rows="1" data-x1="n" placeholder="品名（例：殺虫剤散布）">${attr(x.n)}</textarea><button class="sm" data-xd="${i}">消す</button></div><div class="qt"><input data-x1="q" inputmode="decimal" value="${x.q||''}" aria-label="数量"><input class="u" data-x1="u" value="${attr(x.u)}" aria-label="単位"><input class="p" data-x1="p" inputmode="numeric" value="${bCom(x.p)}" placeholder="単価" aria-label="単価">円<b data-m></b></div></div></div>`).join('')
+   +`<button class="sm" data-q="add" style="margin-top:4px">＋ 行を足す</button><table class="tb2" style="margin-top:14px" id="blT"></table>
+   <button class="btn1" data-q="copy">BOARD用にコピーする</button><button class="btn2" data-q="csv">CSVで保存する</button>`
+   +fold('b_how','BOARDへの入れ方','<div class="why" style="margin:0">BOARDの請求書の明細を開き、いちばん上の行に貼り付けます。CSVのときは、Excelで開いて全部の行をコピーしてから貼り付けます。<br>列は「行の種類・品名・数量・単位・単価」の順です。消費税と合計はBOARDが計算するので、入っていません。<br>コピーか保存をすると、その日は「請求済み」になります。</div>',false)
+   +(L.length?fold('b_old','前に出した分',L.map(b=>`<div class="ob"><span><b>${b.from} 〜 ${b.to}</b><br>${b.ninku}人工・${yen(b.amount)}（税抜）<br>${esc(b.at.slice(0,10))}　${esc(b.by)}</span><button class="sm" data-bo="${attr(b.id)}">開く</button><button class="sm" data-bx="${attr(b.id)}">取り消す</button></div>`).join(''),false,L.length+'件'):'')
+   +`<button class="sm" data-q="reset" style="margin-top:14px">はじめから作り直す</button>`;
+  el.querySelectorAll('textarea').forEach(bGrow); sumBill(N); nameBill(D);
+}
+const bGrow=t=>{ t.style.height='auto'; t.style.height=t.scrollHeight+2+'px'; };
+function sumBill(N){   // 金額の所だけ書き直す（入力中の欄はそのまま）
+  const el=$id('bl'); if(!el) return; N=N||billNow(); const r=N.R;
+  el.querySelectorAll('.bd[data-i]').forEach(x=>{ const d=N.days[+x.dataset.i]; x.classList.toggle('off',!d.on); x.querySelector('[data-m]').textContent=yen(d.q*BL.labor); });
+  el.querySelectorAll('.bd[data-x]').forEach(x=>{ const e=BL.extra[+x.dataset.x]; x.querySelector('[data-m]').textContent=yen((e.q||0)*(e.p||0)); });
+  $id('blW').textContent=yen((N.waste.q||0)*(N.waste.p||0)); $id('blV').textContent=BL.waste.hand?'':`${N.vis}回入ったので、1回1台で入れています。`; const wq=el.querySelector('[data-b="wq"]'); if(!BL.waste.hand&&document.activeElement!==wq) wq.value=N.waste.q||'';
+  wq.closest('.bd').classList.toggle('off',!BL.waste.on);
+  $id('blT').innerHTML=`<tr><td>小計（${r.ninku}人工）</td><td>${yen(r.sub)}</td></tr><tr><td>諸経費${BL.rate?'（'+BL.rate+'％）':''}</td><td>${yen(r.fee)}</td></tr><tr><td>税抜</td><td>${yen(r.total)}</td></tr><tr class="tt"><td>税込（10％）</td><td>${yen(r.all)}</td></tr>`;
+}
+async function nameBill(D){   // 品名の下書き（手で直した行は変えない。使えなくても、日報の言葉をつないだ品名で出せる）
+  const g=BL.g, need=D.filter(d=>d.auto&&d.works.length&&BLNAMES[g+'|'+d.k]===undefined), note=t=>{ const n=$id('blN'); if(n){ n.hidden=!t; n.textContent=t||''; } }; if(!need.length) return;
+  note('品名を日報からまとめています…'); need.forEach(d=>BLNAMES[g+'|'+d.k]=''); let bad=false;
+  for(let i=0;i<need.length;i+=30){ const part=need.slice(i,i+30); try{ const r=await gpost({mode:'billNames',items:part.map(d=>({k:d.k,w:d.works.map(w=>w.work)}))},60000); if(!r.ok) throw new Error(r.error); part.forEach(d=>{ if(r.names[d.k]) BLNAMES[g+'|'+d.k]=r.names[d.k]; }); }catch(e){ bad=true; part.forEach(d=>delete BLNAMES[g+'|'+d.k]); break; } }
+  if(!BL||BL.g!==g||!$id('bl')) return;
+  const N=billNow(); $id('bl').querySelectorAll('.bd[data-i]').forEach(x=>{ const d=N.days[+x.dataset.i], t=x.querySelector('textarea'); if(d.auto&&document.activeElement!==t){ t.value=d.name; bGrow(t); } });
+  note(bad?'品名は、日報の言葉をそのままつないでいます。必要なら直してください。':'');
+}
+function billEdit(e){
+  if(!BL||!e.target.closest('#bl')) return; const x=e.target, v=x.value, b=x.dataset.b, row=x.closest('.bd'), fin=e.type==='change';
+  if(b==='from'||b==='to'){ if(!fin||!v||v===BL[b]) return; BL[b]=v; if(BL.from>BL.to) BL[b==='from'?'to':'from']=v; drawBill(); return; }
+  if(b==='labor') BL.labor=bNum(v); else if(b==='rate') BL.rate=Math.min(100,bNum(v)); else if(b==='wp') BL.waste.p=bNum(v); else if(b==='wq'){ BL.waste.q=bNum(v); BL.waste.hand=true; } else if(b==='won') BL.waste.on=x.checked;
+  else if(b==='over'){ BL.over=x.checked; Object.values(BL.e).forEach(q=>delete q.q); drawBill(); return; }
+  else if(x.dataset.r){ const d=billDaysNow()[+row.dataset.i], q=BL.e[d.k]=BL.e[d.k]||{}, k=x.dataset.r; if(k==='on') q.on=x.checked; else if(k==='q') q.q=bNum(v); else { if(v===d.name) return; q.name=v; bGrow(x); } }
+  else if(x.dataset.x1){ const q=BL.extra[+row.dataset.x], k=x.dataset.x1; q[k]=k==='q'||k==='p'?bNum(v):v; if(k==='n') bGrow(x); }
+  else return; sumBill();
+}
+document.addEventListener('input',billEdit); document.addEventListener('change',billEdit);
+document.addEventListener('click',e=>{
+  if(!BL||!e.target.closest('#bl')) return; let b;
+  if((b=e.target.closest('[data-xd]'))){ const i=+b.dataset.xd, x=BL.extra.splice(i,1)[0], B0=BL; drawBill(); toast('行を消しました',()=>{ B0.extra.splice(i,0,x); if(BL===B0) drawBill(); }); return; }
+  if((b=e.target.closest('[data-bo]'))){ const x=MN.bills.find(q=>q.id===b.dataset.bo); if(x) openBill(BL.g,x); return; }
+  if((b=e.target.closest('[data-bx]'))){ offBill(b.dataset.bx,false,b); return; }
+  if(!(b=e.target.closest('[data-q]'))) return; const q=b.dataset.q, t=today(), g=BL.g;
+  if(q==='copy'||q==='csv'){ outBill(q,b); return; }
+  if(q==='add'){ BL.extra.push({n:'',q:1,u:'式',p:0}); drawBill(); const a=document.querySelectorAll('#bl [data-x1="n"]'); a[a.length-1].focus(); return; }
+  if(q==='reset'){ const B0=BL; delete BLS[g]; openBill(g); toast('作り直しました',()=>{ BLS[g]=B0; if(modalOpen()&&$id('bl')){ BL=B0; drawBill(); } }); return; }
+  if(q==='next'){ const L=billsOf(bG()).filter(x=>x.id!==BL.id)[0], ds=Object.keys(bG().days).sort(), end=ds[ds.length-1]; BL.from=NC.addDays(L.to,1); BL.to=end>=BL.from&&end<=t?end:t<BL.from?BL.from:t; }
+  if(q==='this'){ BL.from=t.slice(0,7)+'-01'; BL.to=t; }
+  if(q==='last'){ BL.to=NC.addDays(t.slice(0,7)+'-01',-1); BL.from=BL.to.slice(0,7)+'-01'; }
+  if(q==='fy'){ BL.from=curFY+'-04-01'; BL.to=(curFY+1)+'-03-31'<t?(curFY+1)+'-03-31':t; }
+  drawBill();
+});
+function copyText(t){ const old=()=>{ const a=document.createElement('textarea'); a.value=t; a.style.cssText='position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(a); a.select(); a.setSelectionRange(0,t.length); const ok=document.execCommand('copy'); a.remove(); if(!ok) throw new Error('コピーできませんでした。「CSVで保存する」を使ってください'); }; return navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t).catch(old):Promise.resolve().then(old); }
+async function outBill(how,btn){
+  const B=BL, N=billNow(), r=N.R, o=bG(), on=N.days.filter(d=>d.on&&d.q>0), lack=[!on.length&&!r.sub&&'請求する日',on.length&&!B.labor&&'1人工の単価',on.some(d=>!d.name.trim())&&md(on.find(d=>!d.name.trim()).date)+'の品名',B.waste.on&&N.waste.q>0&&!B.waste.p&&'残材処分費の単価（いらなければチェックを外す）',B.extra.some(x=>!x.n.trim()!==!(x.p>0))&&'足した行の品名と単価'].filter(Boolean);
+  if(lack.length){ toast(lack[0]+'を入れてください'); return; }
+  const cell=v=>{ v=String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+  await busyBtn(btn,async()=>{
+    try{
+      if(how==='copy') await copyText(r.rows.map(x=>x.join('\t')).join('\n'));
+      else { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+r.rows.map(x=>x.map(cell).join(',')).join('\r\n')+'\r\n'],{type:'text/csv'})); a.download=`${o.name.replace(/[\\/:*?"<>|&#'\s]+/g,'_')}_${B.from}から${B.to}_BOARD取込用.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),30000); }
+    }catch(e){ toast(jaErr(e.message,'コピーできませんでした。「CSVで保存する」を使ってください')); return; }
+    const said=how==='copy'?'コピーしました。':'保存しました。';
+    try{
+      const isNew=!B.id, x=await gpost({mode:'saveBill',bill:{id:B.id,g:B.g,site:o.name,from:B.from,to:B.to,days:[...new Set(on.map(d=>d.date))],ninku:r.ninku,amount:r.total,data:{labor:B.labor,rate:B.rate,over:B.over,waste:N.waste,extra:B.extra,rows:N.days.map(d=>({k:d.k,on:d.on,name:d.name,q:d.q}))}}}); if(!x.ok) throw new Error(x.error);
+      MN.bills=x.bills; B.id=x.id; B.done=true; if(BL===B&&$id('bl')) drawBill(); drawG(); toast(said+(on.length?on.length+'日分を請求済みにしました':''),isNew?()=>offBill(x.id,false):null);
+    }catch(e){ toast(said+'ただ、請求済みの記録は残せませんでした。もう一度押してください'); }
+  });
+}
+async function offBill(id,back,btn){
+  const run=async()=>{ try{ const r=await gpost({mode:'offBill',id,back}); if(!r.ok) throw new Error(r.error); MN.bills=r.bills; Object.values(BLS).forEach(B=>{ if(B.id===id&&!back){ B.id=''; B.done=false; } }); if(GKEY) drawG(); if(modalOpen()&&$id('bl')) drawBill(); toast(back?'請求済みに戻しました':'請求済みを取り消しました',back?null:()=>offBill(id,true)); }catch(e){ toast(jaErr(e.message,'できませんでした。電波のよい所でもう一度お試しください')); } };
+  return btn?busyBtn(btn,run):run();
+}
+
 /* ログイン（タイムカードと同じ） */
 async function drawLogin(el){
   el.innerHTML=`<div class="box"><h2>ログイン</h2><div class="note" style="margin:0">金額は、親方と事務担当だけが見られます。タイムカードと同じ、名前と4桁の暗証番号を入れてください。</div><form class="fm" id="lf"><label>名前</label><select id="lgWho"><option value="">読み込んでいます…</option></select><label>暗証番号（4桁）</label><input type="password" id="lgPin" inputmode="numeric" maxlength="4" autocomplete="current-password"><button class="btn1" type="submit">ログイン</button></form></div>`;
   const tc=(o,ms)=>fetch(GENBA_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({app:'timecard',...o}),signal:AbortSignal.timeout?AbortSignal.timeout(ms):undefined}).then(r=>r.json());
   $id('lf').onsubmit=e=>{ e.preventDefault(); const w=$id('lgWho').value, pin=$id('lgPin').value; if(!w||!/^\d{4}$/.test(pin)){ toast('名前と4桁の暗証番号を入れてください'); return; }
-    busyBtn($id('lf').querySelector('.btn1'),async()=>{ try{ const j=await tc({action:'login',staffId:w,pin,device:(navigator.userAgent.match(/iPhone|iPad|Android[^;)]*|Windows|Macintosh/)||['端末'])[0]},30000); if(!j.ok) throw new Error(j.error||'ログインできませんでした'); lsS('tc_token',j.token); lsS('tc_me',j.me); el.innerHTML=''; MN=null; mnErr=''; drawMoney(); loadMoney(); }catch(x){ toast(/[ぁ-ん]/.test(x.message||'')?x.message:'つながりませんでした。もう一度お試しください'); } }); };
+    busyBtn($id('lf').querySelector('.btn1'),async()=>{ try{ const j=await tc({action:'login',staffId:w,pin,device:(navigator.userAgent.match(/iPhone|iPad|Android[^;)]*|Windows|Macintosh/)||['端末'])[0]},30000); if(!j.ok) throw new Error(j.error||'ログインできませんでした'); lsS('tc_token',j.token); lsS('tc_me',j.me); el.innerHTML=''; MN=null; mnErr=''; if(BLWAIT) showModal('<div class="loading">金額の設定を読み込んでいます…</div>',true); drawMoney(); loadMoney(); }catch(x){ toast(/[ぁ-ん]/.test(x.message||'')?x.message:'つながりませんでした。もう一度お試しください'); } }); };
   try{ const j=await tc({action:'names'},20000); $id('lgWho').innerHTML='<option value="">選んでください</option>'+((j&&j.names)||[]).map(n=>`<option value="${attr(n.id)}">${esc(n.disp||n.name)}</option>`).join(''); }catch(e){ if($id('lgWho')) $id('lgWho').innerHTML='<option value="">名前を読み込めません（電波を確かめてください）</option>'; }
 }
 const isBossMe=()=>{ const m=lsG('tc_me',null); return !!(lsG('tc_token','')&&m&&(m.role==='boss'||m.role==='office')); };
 async function loadMoney(){
   if(!lsG('tc_token','')) return; mnErr='';
   try{ const r=await gpost({mode:'init',since:(curFY-1)+'-04-01'}); MN=r; if(r.ok){ KD.kinds=r.kinds; } else if(r.code==='auth') lsS('tc_token',null); }catch(e){ mnErr='金額を読み込めませんでした。電波のよい所でもう一度お試しください。'; }
-  dirty(); render();
+  dirty(); render(); if(BLWAIT){ const g=BLWAIT; BLWAIT=''; if(ADM()&&g===GKEY) openBill(g); else if(mnErr) toast(mnErr); }
 }
 async function loadExtra(){   // 直した分け方・別名と、前の年度の日報（どちらも裏で読む。取れなくても人工は出る）
   const fy=curFY, pf=fy-1;
@@ -909,6 +1033,7 @@ document.addEventListener('click',e=>{
   if((b=q('[data-a]'))){ const a=b.dataset.a;
     if(a==='back') closeG(); else if(a==='unit') openUnit(); else if(a==='board') pickBoard(); else if(a==='mnRetry'){ mnErr=''; MN=null; drawMoney(); loadMoney(); }
     else if(a==='addJob') openJob(null,{g:GKEY,kind:'年間',from:curFY+'-04-01',to:(curFY+1)+'-03-31'}); else if(a==='goG'){ const g=b.dataset.g; closeModal(()=>{ if(GKEY!==g){ topY=scrollY; openG(g); } }); }
+    else if(a==='bill') openBill(GKEY);
     else if(a==='hideJob') saveJob({id:b.dataset.id,hide:1},b,'この案件を外しました');
     else if(a==='allKind'){ const k=b.dataset.k, xs=roundItems(CR).filter(x=>x.r.rid); closeModal(); setKinds(xs.map(x=>({rid:x.r.rid,kind:k,job:''})),k?`${xs.length}件を${k}にしました`:'自動の分け方に戻しました'); }
   }
